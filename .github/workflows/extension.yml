@@ -1,0 +1,40 @@
+# Lets Mozilla sign the extension and adds it to a release. Needs the secrets
+# AMO_ISSUER and AMO_SECRET, see docs/EXTENSION.md.
+name: Extension
+on:
+  workflow_dispatch:
+    inputs:
+      tag: { description: "Release, for example v0.2.0", required: true, type: string }
+  workflow_call:
+    inputs:
+      tag: { required: true, type: string }
+permissions:
+  contents: write
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TAG: ${{ inputs.tag }}
+      WEB_EXT_API_KEY: ${{ secrets.AMO_ISSUER }}
+      WEB_EXT_API_SECRET: ${{ secrets.AMO_SECRET }}
+    steps:
+      - name: Look for the credentials
+        id: keys
+        run: |
+          if [ -n "$WEB_EXT_API_KEY" ] && [ -n "$WEB_EXT_API_SECRET" ]; then echo "there=1" >> "$GITHUB_OUTPUT"
+          else echo "::warning::AMO_ISSUER and AMO_SECRET are missing, so the release has no signed Firefox extension."; fi
+      - uses: actions/checkout@v7
+        if: steps.keys.outputs.there
+        with: { ref: "${{ inputs.tag }}" }
+      - uses: actions/setup-node@v7
+        if: steps.keys.outputs.there
+        with: { node-version: 24 }
+      - name: Sign and attach
+        if: steps.keys.outputs.there
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          node scripts/pack-extension.mjs
+          npx --yes web-ext@10.10.0 sign --channel=unlisted -s dist-extension/firefox --artifacts-dir signed
+          cp signed/*.xpi downdraft-firefox.xpi
+          gh release upload "$TAG" downdraft-firefox.xpi dist-extension/firefox-updates.json --clobber

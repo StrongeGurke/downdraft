@@ -2,11 +2,11 @@
      length follow the real speed. Nothing is drawn while nothing moves. -->
 <script lang="ts">
   import { HISTORY } from "../lib/store.svelte";
+  import { calm } from "../lib/theme";
 
   let { history, streaks = 0 }: { history: number[]; streaks?: number } = $props();
   let canvas: HTMLCanvasElement;
   const SAMPLE = 250;
-  const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
   let wake = () => {};
   let arrived = 0;
@@ -46,7 +46,7 @@
       const color = getComputedStyle(canvas).getPropertyValue("--a");
       if (history.length > 1) {
         const step = w / (HISTORY - 2);
-        const slide = calm.matches ? 1 : Math.min(1, (now - arrived) / SAMPLE);
+        const slide = calm() ? 1 : Math.min(1, (now - arrived) / SAMPLE);
         const x = (i: number) => w - (history.length - 2 - i + slide) * step;
         const y = (v: number) => h - (v / top) * (h - 14);
         const curve = new Path2D();
@@ -70,7 +70,7 @@
         ctx.save();
         ctx.clip(area);
         ctx.lineCap = "round";
-        for (const l of lines) {
+        for (const l of calm() ? [] : lines) {
           l.x += dt * l.pace * (0.03 + energy * 0.42);
           if (l.x > 1.15) Object.assign(l, { x: -0.15, y: Math.random() });
           const length = (14 + energy * 90) * l.size;
@@ -91,7 +91,7 @@
         ctx.globalAlpha = 1;
       }
       // Sleep once everything has settled.
-      const moving = now - arrived < SAMPLE * 1.5 || (energy > 0.004 && !calm.matches);
+      const moving = now - arrived < SAMPLE * 1.5 || (energy > 0.004 && !calm());
       frame = moving && !document.hidden ? requestAnimationFrame(draw) : 0;
     }
     wake = () => {

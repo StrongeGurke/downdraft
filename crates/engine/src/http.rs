@@ -1,6 +1,6 @@
 use crate::{
     file,
-    model::{Item, ProxyMode, Secrets, Settings},
+    model::{Item, Secrets, Settings},
     Error, Result,
 };
 use reqwest::{header::*, Client, Response, StatusCode};
@@ -17,10 +17,16 @@ pub struct Spec {
 }
 
 impl Spec {
+    /// Placeholder for downloads that do not use HTTP themselves.
+    pub fn none() -> Self {
+        let url = Url::parse("about:blank").expect("the address is constant");
+        Self { url, referer: None, user_agent: String::new(), secrets: Secrets::default() }
+    }
+
     pub fn new(item: &Item, settings: &Settings) -> Result<Self> {
         Ok(Self {
-            url: parse_url(&item.url)?,
-            referer: item.referer.clone(),
+            url: secure(parse_url(&item.url)?, settings)?,
+            referer: item.referer.clone().filter(|_| settings.privacy.send_referrer),
             user_agent: item.user_agent.clone().unwrap_or_else(|| settings.user_agent.clone()),
             secrets: item.secrets.clone(),
         })
@@ -32,20 +38,52 @@ pub fn parse_url(s: &str) -> Result<Url> {
     (matches!(url.scheme(), "http" | "https") && url.has_host()).then_some(url).ok_or(Error::InvalidUrl)
 }
 
-pub fn build_client(settings: &Settings) -> Result<Client> {
+/// With HTTPS-only turned on, plain addresses are upgraded instead of used.
+fn secure(mut url: Url, settings: &Settings) -> Result<Url> {
+    if settings.privacy.https_only && url.scheme() == "http" {
+        // A custom port will not speak TLS as well.
+        if url.port().is_some() || url.set_scheme("https").is_err() {
+            return Err(Error::Insecure);
+        }
+    }
+    Ok(url)
+}
+
+/// Removes parameters that only serve tracking.
+pub fn strip_tracking(url: &mut Url) {
+    const NAMES: [&str; 14] = [
+        "fbclid", "gclid", "gbraid", "wbraid", "dclid", "msclkid", "yclid", "twclid", "ttclid", "igshid", "mc_cid", "mc_eid",
+        "_hsenc", "_hsmi",
+    ];
+    let tracking = |k: &str| k.starts_with("utm_") || NAMES.contains(&k);
+    let signed = |k: &str| ["sig", "signature", "token", "hmac", "policy"].iter().any(|s| k.to_ascii_lowercase().ends_with(s));
+    // Changing a signed address would invalidate it.
+    if url.query_pairs().any(|(k, _)| signed(&k)) || !url.query_pairs().any(|(k, _)| tracking(&k)) {
+        return;
+    }
+    let keep: Vec<&str> = url.query().unwrap_or("").split('&').filter(|p| !tracking(p.split('=').next().unwrap_or(""))).collect();
+    let query = keep.join("&");
+    url.set_query((!query.is_empty()).then_some(&query));
+}
+
+/// `via` is a local proxy that leads along a protected route. Without it the
+/// connection is direct or uses the system proxy.
+pub fn build_client(settings: &Settings, via: Option<&str>) -> Result<Client> {
+    let https_only = settings.privacy.https_only;
     let mut b = Client::builder()
         .http1_only()
         .tcp_nodelay(true)
-        .connect_timeout(Duration::from_secs(20))
-        .read_timeout(Duration::from_secs(30))
+        .https_only(https_only)
+        .connect_timeout(if via.is_some() { Duration::from_secs(60) } else { crate::net::CONNECT_TIMEOUT })
+        .read_timeout(Duration::from_secs(if via.is_some() { 60 } else { 30 }))
         .pool_max_idle_per_host(crate::model::MAX_CONNECTIONS as usize)
+        // Never send the previous address along, it may contain tokens.
+        .referer(false)
         .redirect(reqwest::redirect::Policy::limited(15));
-    match settings.proxy_mode {
-        ProxyMode::System => {}
-        ProxyMode::None => b = b.no_proxy(),
-        ProxyMode::Manual => {
-            b = b.proxy(reqwest::Proxy::all(settings.proxy_url.trim()).map_err(|_| Error::Invalid("invalid proxy address"))?)
-        }
+    if let Some(url) = via {
+        b = b.no_proxy().proxy(reqwest::Proxy::all(url).map_err(|_| Error::Invalid("invalid proxy address"))?);
+    } else if !settings.use_system_proxy {
+        b = b.no_proxy();
     }
     Ok(b.build()?)
 }
@@ -179,6 +217,28 @@ mod tests {
         assert_eq!(parse_content_range("bytes 5-9/10"), Some((5, Some(10))));
         assert_eq!(parse_content_range("bytes 5-9/*"), Some((5, None)));
         assert_eq!(parse_content_range("bytes */10"), None);
+    }
+
+    #[test]
+    fn https_only_upgrades_or_refuses() {
+        let mut s = Settings::default();
+        s.privacy.https_only = true;
+        let up = |u: &str| secure(Url::parse(u).unwrap(), &s).map(String::from);
+        assert_eq!(up("http://x.example/a").unwrap(), "https://x.example/a");
+        assert!(matches!(up("http://x.example:8080/a"), Err(Error::Insecure)));
+    }
+
+    #[test]
+    fn strips_tracking_but_keeps_signed_addresses() {
+        let strip = |u: &str| {
+            let mut u = Url::parse(u).unwrap();
+            strip_tracking(&mut u);
+            String::from(u)
+        };
+        assert_eq!(strip("https://x.example/a?id=1%2B2&utm_source=y&gclid=z&b"), "https://x.example/a?id=1%2B2&b");
+        assert_eq!(strip("https://x.example/a?utm_source=y"), "https://x.example/a");
+        let signed = "https://x.example/a?utm_source=y&X-Amz-Signature=1";
+        assert_eq!(strip(signed), signed);
     }
 
     #[test]

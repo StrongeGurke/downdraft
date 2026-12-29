@@ -9,3 +9,4 @@ dist/
 .vscode/
 .idea/
 src-tauri/gen/
+dist-extension/

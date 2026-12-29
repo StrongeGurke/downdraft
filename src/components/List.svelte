@@ -3,6 +3,7 @@
 <script lang="ts">
   import { api } from "../lib/api";
   import { duration, extension, percent, rate, size } from "../lib/format";
+  import { leave } from "../lib/motion";
   import { errorText, t } from "../lib/i18n.svelte";
   import { store } from "../lib/store.svelte";
   import type { Row } from "../lib/types";
@@ -18,6 +19,12 @@
 
   const first = $derived(Math.max(0, Math.floor(scroll / H) - 4));
   const shown = $derived(store.visible.slice(first, first + Math.ceil(height / H) + 8).map((row, i) => ({ row, top: (first + i) * H })));
+  // Rows arrive one after another when the list appears, later ones at once.
+  let born = $state(false);
+  $effect(() => {
+    const timer = setTimeout(() => (born = true), 700);
+    return () => clearTimeout(timer);
+  });
   const chosen = $derived(new Set(store.selection));
 
   function select(e: MouseEvent | KeyboardEvent, index: number) {
@@ -52,7 +59,7 @@
   }
 
   function primary(r: Row) {
-    if (r.status === "completed") store.run(api.openFile(r.id));
+    if (r.status === "completed") r.kind === "remote" || (r.moved ? store.run(api.revealFile(r.id)) : store.open(r.id));
     else store.details = true;
   }
 
@@ -61,6 +68,7 @@
   function describe(r: Row): string {
     switch (r.status) {
       case "active": {
+        if (r.stage !== "transfer") return t(`stage_${r.stage}`) + (r.percent === null ? "" : ` · ${r.percent} %`);
         if (!r.speed) return t("connecting");
         const left = r.total && r.speed > 1000 ? ` · ${t("left", duration((r.total - r.downloaded) / r.speed))}` : "";
         return rate(r.speed) + left;
@@ -68,7 +76,7 @@
       case "failed":
         return r.error ? errorText(r.error) : t("failed");
       case "completed":
-        return t("done");
+        return r.error ? errorText(r.error) : r.scan === "clean" ? t("doneClean") : r.kind === "remote" ? t("doneCloud") : r.moved ? t("doneMoved") : t("done");
       default:
         return t(r.status);
     }
@@ -93,8 +101,10 @@
       <!-- Keyboard input is handled by the listbox. -->
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <div
-        class={["row", chosen.has(r.id) && "selected"]}
+        class={["row", chosen.has(r.id) && "selected", store.fresh[r.id] && "fresh"]}
         style:transform="translateY({top}px)"
+        style:animation-delay="{born ? 0 : Math.min(i, 14) * 28}ms"
+        out:leave={{ gone: () => !store.rows[r.id] }}
         id="d{r.id}"
         role="option"
         aria-selected={chosen.has(r.id)}
@@ -107,7 +117,9 @@
           openMenu(e.clientX, e.clientY);
         }}
       >
-        <span class="ext {r.status}">{extension(r.fileName)}</span>
+        <span class="ext {r.status}">
+          {#if r.kind === "torrent" || r.kind === "usenet" || r.kind === "remote"}<Icon name={r.kind === "remote" ? "cloud" : r.kind === "usenet" ? "newspaper" : "magnet"} />{:else}<span>{extension(r.fileName)}</span>{/if}
+        </span>
         <div class="body">
           <div class="line">
             <span class="name" title={r.fileName}>{r.fileName}</span>
@@ -116,7 +128,7 @@
           {#if r.status !== "completed"}<Bar row={r} />{/if}
           <div class="line meta">
             {#if r.status === "completed"}
-              <span>{size(r.total ?? r.downloaded)}</span>
+              <span>{r.total || r.downloaded ? size(r.total ?? r.downloaded) : "–"}</span>
             {:else}
               <span>{size(r.downloaded)}{#if r.total}&nbsp;/ {size(r.total)}{/if}</span>
               {#if r.total}<span>{percent(r.downloaded, r.total, r.status === "active" ? 1 : 0)}</span>{/if}
@@ -125,7 +137,7 @@
         </div>
         <div class="tools">
           {#if r.status === "completed"}
-            <button class="icon" title={t("reveal")} aria-label={t("reveal")} onclick={(e) => (e.stopPropagation(), store.run(api.revealFile(r.id)))}><Icon name="folder" /></button>
+            {#if r.kind !== "remote"}<button class="icon" title={t("reveal")} aria-label={t("reveal")} onclick={(e) => (e.stopPropagation(), store.run(api.revealFile(r.id)))}><Icon name="folder" /></button>{/if}
           {:else}
             <button class="icon" title={t(isRunning(r) ? "pause" : "resume")} aria-label={t(isRunning(r) ? "pause" : "resume")} onclick={(e) => (e.stopPropagation(), store.toggle([r]))}>
               <Icon name={isRunning(r) ? "pause" : "play"} />
@@ -141,6 +153,7 @@
       {#if store.all.length}
         <p>{t("emptyFilter")}</p>
       {:else}
+        <span class="float"><Icon name="cloud-download" /></span>
         <h3>{t("emptyTitle")}</h3>
         <p>{t("emptyBody")}</p>
         <button class="btn" onclick={() => store.openAdd()}><Icon name="plus" />{t("add")}</button>
@@ -174,11 +187,57 @@
     border-radius: var(--radius);
     contain: layout style;
     transition: transform 0.45s var(--ease), background 0.15s;
-    animation: appear 0.35s var(--ease);
+    animation: appear 0.5s var(--ease) backwards;
   }
   @keyframes appear {
     from {
       opacity: 0;
+      translate: 0 18px;
+    }
+  }
+  /* A finished download gets a wave of light and its badge jumps. */
+  .fresh::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: linear-gradient(90deg, var(--a-soft), var(--a-soft) 60%, transparent);
+    transform-origin: left;
+    animation: wave 1.5s var(--ease) forwards;
+    pointer-events: none;
+  }
+  @keyframes wave {
+    from {
+      transform: scaleX(0);
+    }
+    55% {
+      opacity: 1;
+      transform: scaleX(1);
+    }
+    to {
+      opacity: 0;
+    }
+  }
+  .fresh .ext {
+    animation: jump 0.8s var(--spring);
+  }
+  .fresh .ext::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border: 2px solid var(--a);
+    border-radius: inherit;
+    animation: ring 0.9s var(--ease) forwards;
+  }
+  @keyframes jump {
+    from {
+      transform: scale(0.6) rotate(-14deg);
+    }
+  }
+  @keyframes ring {
+    to {
+      opacity: 0;
+      transform: scale(1.9);
     }
   }
   .row:hover {
@@ -189,6 +248,7 @@
     background: var(--a-soft);
   }
   .ext {
+    position: relative;
     display: grid;
     place-items: center;
     width: 42px;
@@ -197,9 +257,9 @@
     border-radius: 9px;
     background: var(--raised);
     color: var(--dim);
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 700;
-    font-stretch: 78%;
+    line-height: 1;
     transition: background 0.4s, color 0.4s;
   }
   .ext.active {
@@ -226,7 +286,7 @@
     min-width: 90px;
     overflow: hidden;
     text-overflow: ellipsis;
-    font-weight: 560;
+    font-weight: 600;
   }
   .state {
     overflow: hidden;
@@ -234,11 +294,11 @@
     max-width: 55%;
     color: var(--dim);
   }
-  .bad {
+  .state.bad {
     color: var(--bad);
   }
   .meta {
-    font-size: 12.5px;
+    font-size: 13px;
     color: var(--dim);
   }
   .tools {
@@ -257,9 +317,21 @@
     color: var(--dim);
     pointer-events: none;
   }
+  .float :global(svg) {
+    width: 54px;
+    height: 54px;
+    color: var(--a);
+    stroke-width: 1.2;
+    animation: float 4.5s ease-in-out infinite;
+  }
+  @keyframes float {
+    50% {
+      transform: translateY(9px);
+    }
+  }
   .empty h3 {
-    font-size: 21px;
-    font-stretch: 112%;
+    font-size: 24px;
+    font-weight: 640;
     color: var(--text);
   }
   .empty .btn {

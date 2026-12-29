@@ -23,7 +23,7 @@ pub fn open_part(path: &Path, total: Option<u64>, fresh: bool) -> Result<File> {
 /// Without this NTFS zero-fills everything in front of the first write to the
 /// end of a file, which stalls segmented downloads of large files.
 #[cfg(windows)]
-fn mark_sparse(file: &File) {
+pub fn mark_sparse(file: &File) {
     use std::{
         os::windows::io::AsRawHandle,
         ptr::{null, null_mut},
@@ -38,7 +38,7 @@ fn mark_sparse(file: &File) {
 }
 
 #[cfg(not(windows))]
-fn mark_sparse(_: &File) {}
+pub fn mark_sparse(_: &File) {}
 
 pub fn write_all_at(file: &File, mut buf: &[u8], mut offset: u64) -> std::io::Result<()> {
     while !buf.is_empty() {

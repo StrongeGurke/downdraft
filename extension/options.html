@@ -4,12 +4,11 @@
 <link rel="stylesheet" href="style.css" />
 <body class="options">
   <header><h1>Downdraft</h1><span id="status" role="status"></span></header>
-  <p data-i18n="tokenHint"></p>
-  <label><span data-i18n="port"></span><input id="port" type="number" min="1024" max="65535" /></label>
-  <label><span data-i18n="token"></span><input id="token" type="password" autocomplete="off" spellcheck="false" /></label>
+  <p id="help"></p>
+  <button id="allow" class="main" data-i18n="allow" hidden></button>
   <label class="row"><span data-i18n="intercept"></span><input id="intercept" type="checkbox" /></label>
   <label><span data-i18n="minSize"></span><input id="minSize" type="number" min="0" /></label>
-  <label><span data-i18n="skip"></span><input id="skip" placeholder="pdf, torrent" /></label>
-  <button id="save" data-i18n="save"></button>
+  <label><span data-i18n="skip"></span><input id="skip" placeholder="pdf, torrent" spellcheck="false" /></label>
+  <label><span data-i18n="sites"></span><input id="sites" placeholder="example.org" spellcheck="false" /></label>
   <script src="page.js"></script>
 </body>

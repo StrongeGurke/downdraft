@@ -8,6 +8,7 @@
 <script lang="ts">
   import { api } from "../lib/api";
   import { t } from "../lib/i18n.svelte";
+  import { pop } from "../lib/motion";
   import { queueName, store } from "../lib/store.svelte";
 
   let el = $state<HTMLElement>();
@@ -26,11 +27,13 @@
     const running = rows.some((r) => r.status === "active" || r.status === "queued");
     const halted = rows.some((r) => r.status === "paused" || r.status === "failed");
     const open = rows.some((r) => r.status !== "completed");
+    const here = one && !one.moved && one.kind !== "remote";
+    const finished = rows.length > 0 && rows.every((r) => r.status === "completed" && !r.moved && r.kind !== "remote");
     const entry = (on: unknown, label: string, run: () => unknown, danger = false): Entry[] => (on ? [{ label, run, danger }] : []);
     return [
       [
-        ...entry(one?.status === "completed", t("open"), () => api.openFile(one!.id)),
-        ...entry(one, t("reveal"), () => api.revealFile(one!.id)),
+        ...entry(one?.status === "completed" && here, t("open"), () => store.open(one!.id)),
+        ...entry(one && here, t("reveal"), () => api.revealFile(one!.id)),
         ...entry(running, t("pause"), () => api.pause(ids)),
         ...entry(halted, t("resume"), () => api.resume(ids)),
         ...entry(true, t("restart"), () => api.restart(ids)),
@@ -39,9 +42,10 @@
         ...entry(open, t("prioritize"), () => api.prioritize(ids)),
         ...store.queues.filter((q) => open && store.queues.length > 1 && rows.some((r) => r.queue !== q.id)).map((q) => ({ label: t("moveTo", queueName(q)), run: () => api.moveToQueue(ids, q.id) })),
       ],
+      finished ? store.settings.destinations.map((d) => ({ label: t("copyTo", d.name), run: () => api.sendTo(ids, d.id) })) : [],
       [
         ...entry(rows.length, t("copyUrl"), () => navigator.clipboard.writeText(rows.map((r) => r.url).join("\n"))),
-        ...entry(one && one.status !== "completed" && one.status !== "active", t("changeUrl"), () => (store.dialog = { kind: "url", id: one!.id })),
+        ...entry(one && one.status !== "completed" && one.status !== "active" && ["http", "hls"].includes(one.kind), t("changeUrl"), () => (store.dialog = { kind: "url", id: one!.id })),
         ...entry(one, t("details"), () => (store.details = true)),
       ],
       entry(rows.length, t("remove"), () => (store.dialog = { kind: "remove", ids }), true),
@@ -73,6 +77,7 @@
 {#if menu.open && store.selected.length}
   <div
     class="menu"
+    transition:pop={{ from: 0.94, y: -8 }}
     bind:this={el}
     bind:offsetHeight={height}
     bind:offsetWidth={width}
@@ -101,13 +106,6 @@
     border-radius: var(--radius);
     background: var(--raised);
     box-shadow: var(--shadow);
-    animation: unfold 0.16s var(--ease);
-  }
-  @keyframes unfold {
-    from {
-      opacity: 0;
-      clip-path: inset(0 0 70% 0 round 10px);
-    }
   }
   button {
     display: block;

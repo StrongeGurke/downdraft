@@ -18,6 +18,10 @@ impl Limiter {
         Self { rate: AtomicU64::new(rate), bucket: Mutex::new((Instant::now(), 0.0)) }
     }
 
+    pub fn rate(&self) -> u64 {
+        self.rate.load(Ordering::Relaxed)
+    }
+
     pub fn set_rate(&self, rate: u64) {
         if self.rate.swap(rate, Ordering::Relaxed) != rate {
             *self.bucket.lock().unwrap() = (Instant::now(), 0.0);

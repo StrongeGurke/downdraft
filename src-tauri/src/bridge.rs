@@ -1,63 +1,88 @@
-//! Local endpoint for the browser extension.
+//! Loopback endpoint through which the native messaging host (`native.rs`)
+//! reaches the running app.
 //!
-//! Listens on the loopback interface only. Every request needs the pairing
-//! token, and requests from web pages are rejected by their `Origin` and
-//! `Host` headers (DNS rebinding). No CORS headers are ever sent.
+//! Browsers never connect themselves, so every request with an `Origin` is
+//! refused, as is any `Host` other than the exact address (DNS rebinding).
+//! Port and token change with every start and are only readable by the user.
+//! The host lets the app prove that it knows the token before it sends
+//! anything, because the port may belong to someone else after a crash.
 
-use downdraft_engine::NewDownload;
-use serde::Deserialize;
-use std::{sync::Arc, time::Duration};
+use downdraft_engine::{random_hex, same_secret, NewDownload};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
 };
 
 const MAX_HEAD: usize = 16 * 1024;
-const MAX_BODY: usize = 2 * 1024 * 1024;
+pub const MAX_BODY: usize = 32 * 1024 * 1024;
 
+/// What the browser extension can ask for.
 #[derive(Deserialize)]
-struct AddRequest {
-    downloads: Vec<NewDownload>,
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum Message {
+    Status,
+    Add {
+        downloads: Vec<NewDownload>,
+        /// Taken over from the browser instead of requested by the user.
+        #[serde(default)]
+        caught: bool,
+    },
 }
 
-pub type OnAdd = Arc<dyn Fn(Vec<NewDownload>) + Send + Sync>;
-
-pub fn new_token() -> String {
-    let mut b = [0u8; 24];
-    getrandom::fill(&mut b).expect("system random generator");
-    b.iter().map(|b| format!("{b:02x}")).collect()
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Reply {
+    pub ok: bool,
+    /// The browser shall not download it itself.
+    pub taken: bool,
+    pub version: &'static str,
 }
 
-pub async fn serve(port: u16, token: String, on_add: OnAdd) -> std::io::Result<()> {
-    let listener = TcpListener::bind(("127.0.0.1", port)).await?;
-    run(listener, token, on_add).await
+pub type OnMessage = Arc<dyn Fn(Message) -> Reply + Send + Sync>;
+
+#[derive(Serialize, Deserialize)]
+pub struct Address {
+    pub port: u16,
+    pub token: String,
 }
 
-async fn run(listener: TcpListener, token: String, on_add: OnAdd) -> std::io::Result<()> {
-    let port = listener.local_addr()?.port();
-    let token: Arc<str> = token.into();
+pub fn address_file(data: &Path) -> PathBuf {
+    data.join("bridge.json")
+}
+
+/// Shows that someone knows the token without revealing it.
+pub fn proof(token: &str, nonce: &str) -> String {
+    let hash = Sha256::digest(format!("downdraft|{token}|{nonce}"));
+    hash.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub async fn serve(data: &Path, on_message: OnMessage) -> std::io::Result<()> {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let address = Address { port: listener.local_addr()?.port(), token: random_hex(32) };
+    std::fs::write(address_file(data), serde_json::to_vec(&address)?)?;
+    let address = Arc::new(address);
     loop {
         let (stream, _) = listener.accept().await?;
-        let (token, on_add) = (token.clone(), on_add.clone());
-        tokio::spawn(tokio::time::timeout(Duration::from_secs(10), async move { handle(stream, port, &token, on_add).await }));
+        let (address, on_message) = (address.clone(), on_message.clone());
+        tokio::spawn(tokio::time::timeout(Duration::from_secs(10), async move { handle(stream, &address, on_message).await }));
     }
 }
 
-async fn handle(mut s: TcpStream, port: u16, token: &str, on_add: OnAdd) -> std::io::Result<()> {
+async fn handle(mut s: TcpStream, address: &Address, on_message: OnMessage) -> std::io::Result<()> {
     let (status, body) = match read_request(&mut s).await? {
-        Some((head, body)) => respond(&head, &body, port, token, &on_add),
+        Some((head, body)) => respond(&head, &body, address, &on_message),
         None => (400, "{}".into()),
-    };
-    let reason = match status {
-        200 => "OK",
-        400 => "Bad Request",
-        401 => "Unauthorized",
-        403 => "Forbidden",
-        _ => "Not Found",
     };
     let len = body.len();
     let out = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {len}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}"
+        "HTTP/1.1 {status} -\r\nContent-Type: application/json\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n{body}"
     );
     s.write_all(out.as_bytes()).await?;
     s.shutdown().await
@@ -92,77 +117,81 @@ fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
     head.lines().skip(1).find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.trim()))
 }
 
-fn same(a: &str, b: &str) -> bool {
-    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |acc, (x, y)| acc | (x ^ y)) == 0
-}
-
-fn respond(head: &str, body: &[u8], port: u16, token: &str, on_add: &OnAdd) -> (u16, String) {
-    let local = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
-    let host_ok = header(head, "host").is_some_and(|h| local.iter().any(|l| l == h));
-    let origin_ok =
-        header(head, "origin").is_none_or(|o| o.starts_with("chrome-extension://") || o.starts_with("moz-extension://"));
-    if !host_ok || !origin_ok {
+fn respond(head: &str, body: &[u8], address: &Address, on_message: &OnMessage) -> (u16, String) {
+    let host = format!("127.0.0.1:{}", address.port);
+    if header(head, "origin").is_some() || header(head, "host") != Some(host.as_str()) {
         return (403, "{}".into());
-    }
-    let given = header(head, "authorization").and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("");
-    if token.is_empty() || !same(given, token) {
-        return (401, "{}".into());
     }
     let mut line = head.split(' ');
     match (line.next(), line.next()) {
-        (Some("GET"), Some("/v1/ping")) => {
-            (200, format!("{{\"app\":\"downdraft\",\"version\":\"{}\"}}", env!("CARGO_PKG_VERSION")))
-        }
-        (Some("POST"), Some("/v1/add")) => match serde_json::from_slice::<AddRequest>(body) {
-            Ok(r) if (1..=5000).contains(&r.downloads.len()) => {
-                on_add(r.downloads);
-                (200, "{\"ok\":true}".into())
-            }
+        (Some("GET"), Some("/hello")) => match header(head, "x-nonce") {
+            Some(n) if n.len() >= 32 => (200, proof(&address.token, n)),
             _ => (400, "{}".into()),
         },
+        (Some("POST"), Some("/message")) => {
+            let given = header(head, "authorization").and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("");
+            if !same_secret(given.as_bytes(), address.token.as_bytes()) {
+                return (401, "{}".into());
+            }
+            match serde_json::from_slice(body) {
+                Ok(Message::Add { downloads, .. }) if downloads.is_empty() || downloads.len() > 5000 => (400, "{}".into()),
+                Ok(m) => (200, serde_json::to_string(&on_message(m)).unwrap_or_default()),
+                Err(_) => (400, "{}".into()),
+            }
+        }
         _ => (404, "{}".into()),
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    fn call(extra: &str, line: &str, body: &str) -> (u16, usize) {
+    /// Accepts everything and counts the downloads.
+    pub fn counter() -> (OnMessage, Arc<Mutex<usize>>) {
         let got = Arc::new(Mutex::new(0));
         let sink = got.clone();
-        let on_add: OnAdd = Arc::new(move |d| *sink.lock().unwrap() += d.len());
-        let head = format!("{line} HTTP/1.1\r\n{extra}");
-        let (status, _) = respond(&head, body.as_bytes(), 5, "tok", &on_add);
+        let on_message: OnMessage = Arc::new(move |m| {
+            if let Message::Add { downloads, .. } = m {
+                *sink.lock().unwrap() += downloads.len();
+            }
+            Reply { ok: true, taken: true, version: "1" }
+        });
+        (on_message, got)
+    }
+
+    fn call(extra: &str, line: &str, body: &str) -> (u16, usize) {
+        let (on_message, got) = counter();
+        let address = Address { port: 5, token: "tok".into() };
+        let (status, _) = respond(&format!("{line} HTTP/1.1\r\n{extra}"), body.as_bytes(), &address, &on_message);
         let n = *got.lock().unwrap();
         (status, n)
     }
 
-    const ADD: &str = "POST /v1/add";
-    const BODY: &str = r#"{"downloads":[{"url":"https://x.example/a","cookie":"a=b"}]}"#;
+    const POST: &str = "POST /message";
+    const BODY: &str = r#"{"type":"add","downloads":[{"url":"https://x.example/a","cookie":"a=b"}]}"#;
 
     #[test]
-    fn accepts_paired_extension() {
-        let h = "Host: 127.0.0.1:5\r\nOrigin: chrome-extension://abc\r\nAuthorization: Bearer tok";
-        assert_eq!(call(h, ADD, BODY), (200, 1));
-        assert_eq!(call(h, "GET /v1/ping", "").0, 200);
-        assert_eq!(call(h, ADD, "{}").0, 400);
+    fn accepts_the_native_host() {
+        let h = "Host: 127.0.0.1:5\r\nAuthorization: Bearer tok";
+        assert_eq!(call(h, POST, BODY), (200, 1));
+        assert_eq!(call(h, POST, r#"{"type":"status"}"#), (200, 0));
+        for bad in ["{}", "", r#"{"type":"add","downloads":[]}"#, r#"{"type":"quit"}"#] {
+            assert_eq!(call(h, POST, bad).0, 400);
+        }
         assert_eq!(call(h, "GET /", "").0, 404);
     }
 
     #[test]
     fn rejects_everyone_else() {
         let auth = "Authorization: Bearer tok";
-        assert_eq!(call("Host: 127.0.0.1:5\r\nAuthorization: Bearer nop", ADD, BODY), (401, 0));
-        assert_eq!(call("Host: 127.0.0.1:5", ADD, BODY), (401, 0));
-        assert_eq!(call(&format!("Host: evil.example:5\r\n{auth}"), ADD, BODY), (403, 0));
-        assert_eq!(call(&format!("Host: 127.0.0.1:5\r\nOrigin: https://evil.example\r\n{auth}"), ADD, BODY), (403, 0));
-    }
-
-    #[test]
-    fn tokens_are_random() {
-        assert_eq!(new_token().len(), 48);
-        assert_ne!(new_token(), new_token());
+        assert_eq!(call("Host: 127.0.0.1:5\r\nAuthorization: Bearer nop", POST, BODY), (401, 0));
+        assert_eq!(call("Host: 127.0.0.1:5", POST, BODY), (401, 0));
+        assert_eq!(call(&format!("Host: evil.example:5\r\n{auth}"), POST, BODY), (403, 0));
+        for origin in ["https://evil.example", "chrome-extension://abc", "null"] {
+            assert_eq!(call(&format!("Host: 127.0.0.1:5\r\nOrigin: {origin}\r\n{auth}"), POST, BODY), (403, 0));
+        }
+        assert_eq!(call("Host: 127.0.0.1:5\r\nX-Nonce: short", "GET /hello", "").0, 400);
     }
 }

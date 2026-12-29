@@ -1,0 +1,344 @@
+//! Engine functions around the downloads: accounts, cloud storage, optional
+//! components and checks of the network settings.
+
+use crate::{
+    archive, components,
+    engine::Engine,
+    http,
+    model::*,
+    net,
+    providers::{self, AccountInfo, Api, Remote, SignIn},
+    scan,
+    storage::{self, Tools},
+    usenet, Component, Error, Result,
+};
+use serde::Serialize;
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+const HOSTS_VALID: Duration = Duration::from_secs(12 * 3600);
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComponentState {
+    #[serde(flatten)]
+    pub component: Component,
+    pub installed: bool,
+    /// Another installation on this computer is used instead.
+    pub external: bool,
+}
+
+/// How the outside world sees a route.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteCheck {
+    pub ip: String,
+    pub tor: bool,
+}
+
+impl Engine {
+    // ---- secrets ----------------------------------------------------------
+
+    pub(crate) fn secret(&self, key: &str) -> Option<String> {
+        self.lock().vault.get(key).cloned()
+    }
+
+    /// Stores a key or password. An empty value removes it. There is no way
+    /// to read it back from outside.
+    pub fn set_secret(&self, key: &str, value: &str) -> Result<()> {
+        if !["account:", "news:", "storage:"].iter().any(|p| key.starts_with(p)) || key.len() > 200 {
+            return Err(Error::Invalid("unknown kind of secret"));
+        }
+        let mut i = self.lock();
+        match value.trim() {
+            "" => drop(i.vault.remove(key)),
+            v => drop(i.vault.insert(key.into(), v.into())),
+        }
+        i.dirty = true;
+        Ok(())
+    }
+
+    /// Names of the secrets that are set.
+    pub fn secrets(&self) -> Vec<String> {
+        self.lock().vault.keys().cloned().collect()
+    }
+
+    // ---- network ----------------------------------------------------------
+
+    /// HTTP client that only ever uses `route`.
+    pub(crate) async fn client_for(&self, route: Route, isolate: &str) -> Result<reqwest::Client> {
+        if route == Route::Direct {
+            return Ok(self.lock().client.clone());
+        }
+        self.net.ready(route).await?;
+        let url = self.net.socks_url(route, isolate).await?;
+        let settings = self.settings();
+        http::build_client(&settings, Some(&url))
+    }
+
+    /// Local proxy that leads through `route`, for requests made outside of
+    /// the engine. Direct connections do not need one.
+    pub async fn proxy_for(&self, route: Route) -> Result<Option<String>> {
+        if route == Route::Direct {
+            return Ok(None);
+        }
+        self.net.ready(route).await?;
+        self.net.socks_url(route, "app").await.map(Some)
+    }
+
+    /// Whether there is something at an address of our own project.
+    pub async fn exists(&self, url: &str) -> bool {
+        let Ok(client) = self.client_for(self.settings().route, "app").await else { return false };
+        matches!(client.head(url).send().await, Ok(r) if r.status().is_success())
+    }
+
+    /// Keeps Tor running while the result is held.
+    pub fn keep_tor(&self) -> impl Drop {
+        self.net.tor.lease()
+    }
+
+    pub fn interfaces(&self) -> Vec<net::Interface> {
+        net::interfaces()
+    }
+
+    /// Asks a server of the Tor Project which address it sees.
+    pub async fn check_route(&self, route: Route) -> Result<RouteCheck> {
+        let _tor = (route == Route::Tor).then(|| self.net.tor.lease());
+        let client = self.client_for(route, "check").await?;
+        let v: serde_json::Value = client.get("https://check.torproject.org/api/ip").send().await?.json().await?;
+        let ip = v["IP"].as_str().unwrap_or("").chars().take(64).collect();
+        Ok(RouteCheck { ip, tor: v["IsTor"] == true })
+    }
+
+    pub async fn check_news(&self, server: &NewsServer, password: Option<&str>) -> Result<()> {
+        let password = match password.filter(|p| !p.is_empty()) {
+            Some(p) => p.to_owned(),
+            None => self.secret(&format!("news:{}", server.id)).unwrap_or_default(),
+        };
+        let route = self.settings().p2p_route;
+        let _tor = (route == Route::Tor).then(|| self.net.tor.lease());
+        usenet::check(&self.net, route, server, &password).await
+    }
+
+    // ---- components -------------------------------------------------------
+
+    pub(crate) fn components_dir(&self) -> PathBuf {
+        self.data.join("components")
+    }
+
+    pub fn components(&self) -> Vec<ComponentState> {
+        let dir = self.components_dir();
+        let state = |c: Component| {
+            let own = c.installed(&dir);
+            let external = c.id == "7zip" && !own && archive::find(&dir).is_some();
+            ComponentState { component: c, installed: own || external, external }
+        };
+        components::COMPONENTS.map(state).to_vec()
+    }
+
+    /// Whether files can be scanned for viruses on this computer.
+    pub fn has_scanner(&self) -> bool {
+        scan::scanner().is_some()
+    }
+
+    pub async fn install_component(&self, id: &str) -> Result<()> {
+        let component = components::find(id)?;
+        let route = match self.settings().route {
+            // Tor cannot be fetched through itself.
+            Route::Tor if component.id == "tor" => Route::Direct,
+            r => r,
+        };
+        let state = |received, done, error| Event::Component { id: component.id.into(), received, done, error };
+        self.emit(state(0, false, None));
+        if component.id == "tor" {
+            self.net.tor.stop().await;
+        }
+        let mut last = Instant::now();
+        let (report, dir) = (std::sync::Mutex::new(&mut last), self.components_dir());
+        let result = async {
+            let client = self.client_for(route, "component").await?;
+            component
+                .install(&client, &dir, |n| {
+                    let mut last = report.lock().unwrap();
+                    if last.elapsed() >= Duration::from_millis(150) {
+                        **last = Instant::now();
+                        self.emit(state(n, false, None));
+                    }
+                })
+                .await
+        }
+        .await;
+        let error = result.as_ref().err().map(|e| Failure { code: e.code().into(), message: e.to_string() });
+        self.emit(state(component.size, true, error));
+        result
+    }
+
+    pub async fn remove_component(&self, id: &str) -> Result<()> {
+        let component = components::find(id)?;
+        if component.id == "tor" {
+            self.net.tor.stop().await;
+        }
+        component.remove(&self.components_dir())
+    }
+
+    // ---- cloud download services ------------------------------------------
+
+    pub(crate) async fn provider_api(&self, account: &str) -> Result<Api> {
+        let settings = self.settings();
+        let account =
+            settings.accounts.iter().find(|a| a.id == account).ok_or(Error::Invalid("this account no longer exists"))?;
+        let key = self.secret(&format!("account:{}", account.id)).ok_or(Error::Status(401))?;
+        // Accounts are tied to a person, so they follow the general route and
+        // never share circuits with anything else.
+        let client = self.client_for(settings.route, &format!("a{}", account.id)).await?;
+        #[allow(unused_mut)]
+        let mut api = Api::new(client, &account.provider, key)?;
+        #[cfg(test)]
+        api.redirect(self.provider_base.lock().unwrap().clone());
+        Ok(api)
+    }
+
+    /// The account that can open the link of `item`, if there is one.
+    pub(crate) async fn unlocking_account(&self, item: &Item) -> Option<String> {
+        if let Some(account) = &item.account {
+            return Some(account.clone());
+        }
+        let url = http::parse_url(&item.url).ok()?;
+        let host = url.host_str()?.trim_start_matches("www.").to_owned();
+        for account in self.settings().accounts.iter().filter(|a| a.links) {
+            // The address itself only goes to a provider that supports it.
+            let hosts = self.hosts_of(&account.id).await;
+            if hosts.iter().any(|h| host == *h || host.strip_suffix(h.as_str()).is_some_and(|r| r.ends_with('.'))) {
+                return Some(account.id.clone());
+            }
+        }
+        None
+    }
+
+    async fn hosts_of(&self, account: &str) -> Arc<Vec<String>> {
+        let cached = self.hosts.lock().unwrap().get(account).cloned();
+        if let Some((_, list)) = cached.as_ref().filter(|(at, _)| at.elapsed() < HOSTS_VALID) {
+            return list.clone();
+        }
+        let ask = async { self.provider_api(account).await?.hosts().await };
+        match tokio::time::timeout(Duration::from_secs(15), ask).await {
+            Ok(Ok(list)) => {
+                let list = Arc::new(list);
+                self.hosts.lock().unwrap().insert(account.into(), (Instant::now(), list.clone()));
+                list
+            }
+            // An old list is better than none.
+            _ => cached.map(|(_, l)| l).unwrap_or_default(),
+        }
+    }
+
+    pub async fn account_info(&self, account: &str) -> Result<AccountInfo> {
+        self.provider_api(account).await?.account().await
+    }
+
+    pub async fn library(&self, account: &str) -> Result<Vec<Remote>> {
+        self.provider_api(account).await?.library().await
+    }
+
+    /// Downloads an entry of the library, or only some of its files.
+    pub async fn fetch_from_library(
+        &self,
+        account: &str,
+        id: &str,
+        files: Option<Vec<usize>>,
+        new: crate::NewDownload,
+    ) -> Result<Vec<Id>> {
+        let mut remote = self.provider_api(account).await?.status(id).await?;
+        if !remote.ready {
+            return Err(Error::Invalid("the provider has not finished this download yet"));
+        }
+        if let Some(files) = files {
+            let mut n = 0;
+            remote.files.retain(|_| {
+                n += 1;
+                files.contains(&(n - 1))
+            });
+        }
+        let dir = new.dir.filter(|d| d.is_absolute());
+        let like = Item {
+            auto_dir: dir.is_none(),
+            dir: dir.unwrap_or_default(),
+            file_name: remote.name.clone(),
+            queue: new.queue.unwrap_or_else(|| MAIN_QUEUE.into()),
+            route: new.route,
+            upload: new.upload,
+            incognito: new.incognito,
+            ..Item::default()
+        };
+        self.fetch_remote(&like, account, &remote)
+    }
+
+    pub async fn delete_from_library(&self, account: &str, id: &str) -> Result<()> {
+        self.provider_api(account).await?.delete(id).await
+    }
+
+    pub async fn airlock(&self, account: &str, id: &str) -> Result<()> {
+        self.provider_api(account).await?.airlock(id).await
+    }
+
+    pub async fn start_sign_in(&self, provider: &str) -> Result<SignIn> {
+        if !providers::provider(provider)?.sign_in {
+            return Err(Error::Invalid("this provider does not support that"));
+        }
+        let client = self.client_for(self.settings().route, "signin").await?;
+        Api::new(client, provider, String::new())?.sign_in().await
+    }
+
+    /// Stores the key once the user has confirmed the code in the browser.
+    pub async fn finish_sign_in(&self, provider: &str, account: &str, device_code: &str) -> Result<bool> {
+        let client = self.client_for(self.settings().route, "signin").await?;
+        let key = Api::new(client, provider, String::new())?.finish_sign_in(device_code).await?;
+        if let Some(key) = &key {
+            self.set_secret(&format!("account:{account}"), key)?;
+        }
+        Ok(key.is_some())
+    }
+
+    // ---- cloud storage ----------------------------------------------------
+
+    pub(crate) fn storage_tools(&self, route: Route) -> Tools {
+        let mut i = self.lock();
+        if !i.vault.contains_key(storage::CONFIG_KEY) {
+            i.vault.insert(storage::CONFIG_KEY.into(), crate::random_hex(32));
+            i.dirty = true;
+        }
+        Tools {
+            components: self.components_dir(),
+            config: self.data.join("rclone.conf"),
+            net: self.net.clone(),
+            route,
+            vault: i.vault.clone(),
+        }
+    }
+
+    fn storage_for(&self, destination: &str) -> Result<(Tools, Destination)> {
+        let settings = self.settings();
+        let d = settings.destinations.into_iter().find(|d| d.id == destination).ok_or(Error::NotFound)?;
+        Ok((self.storage_tools(settings.route), d))
+    }
+
+    /// Signs in through the browser; the user has five minutes for it.
+    pub async fn sign_in_storage(&self, destination: &str) -> Result<()> {
+        let (tools, d) = self.storage_for(destination)?;
+        let limit = Duration::from_secs(300);
+        tokio::time::timeout(limit, tools.sign_in(&d)).await.map_err(|_| Error::Network("nobody signed in".into()))?
+    }
+
+    pub async fn check_storage(&self, destination: &str) -> Result<()> {
+        let (tools, d) = self.storage_for(destination)?;
+        tools.check(&d).await
+    }
+
+    pub async fn forget_storage(&self, destination: &str) -> Result<()> {
+        let (tools, d) = self.storage_for(destination)?;
+        tools.forget(&d).await
+    }
+}

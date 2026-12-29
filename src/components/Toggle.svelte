@@ -1,10 +1,10 @@
 <script lang="ts">
-  let { label, checked, onchange }: { label: string; checked: boolean; onchange: (on: boolean) => void } = $props();
+  let { label, hint, checked, disabled = false, onchange }: { label: string; hint?: string; checked: boolean; disabled?: boolean; onchange: (on: boolean) => void } = $props();
 </script>
 
 <label>
-  <span>{label}</span>
-  <input type="checkbox" role="switch" {checked} onchange={(e) => onchange(e.currentTarget.checked)} />
+  <span>{label}{#if hint}<small>{hint}</small>{/if}</span>
+  <input type="checkbox" role="switch" {checked} {disabled} onchange={(e) => onchange(e.currentTarget.checked)} />
 </label>
 
 <style>
@@ -14,6 +14,7 @@
     justify-content: space-between;
     gap: 16px;
     min-height: 34px;
+    padding: 5px 0;
   }
   input {
     appearance: none;
@@ -35,7 +36,23 @@
     height: 16px;
     border-radius: 99px;
     background: var(--text);
-    transition: transform 0.28s var(--ease), background 0.2s;
+    transform-origin: left;
+    transition: transform 0.5s var(--spring), background 0.2s;
+  }
+  small {
+    display: block;
+    color: var(--dim);
+    font-size: 13px;
+    line-height: 1.35;
+  }
+  input:disabled {
+    opacity: 0.4;
+  }
+  label:active input:enabled::after {
+    transform: scaleX(1.25);
+  }
+  label:active input:enabled:checked::after {
+    transform: translateX(14px) scaleX(1.25);
   }
   input:checked {
     background: var(--a);

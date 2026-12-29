@@ -76,6 +76,6 @@
     border-color: transparent;
     background: var(--a);
     color: var(--on-a);
-    font-weight: 600;
+    font-weight: 640;
   }
 </style>

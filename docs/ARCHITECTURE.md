@@ -2,8 +2,9 @@
 
 ```
 extension/        browser extension (Manifest V3, no build step)
-      │  HTTP on 127.0.0.1 with a pairing token
-src-tauri/        desktop shell: window, tray, notifications, bridge.rs for the extension
+      │  native messaging: the browser starts downdraft.exe as a helper (native.rs)
+      │  the helper passes messages on to the running app (bridge.rs) or starts it
+src-tauri/        desktop shell: window, tray, notifications, updates
       │  method calls and an event channel
 crates/engine/    download engine, no UI dependencies
 src/              Svelte 5 interface, talks to the shell through src/lib/api.ts
@@ -19,6 +20,14 @@ src/              Svelte 5 interface, talks to the shell through src/lib/api.ts
 | `job.rs` | one HTTP download: first request, workers, retries, writing |
 | `segments.rs` | which connection loads which bytes |
 | `hls.rs` | playlists, parallel media segments, AES-128 |
+| `torrent/` | torrents with librqbit, one session per download |
+| `usenet/` | NZB, NNTP, yEnc, PAR2 and unpacking |
+| `providers/` | cloud services that load for you |
+| `storage.rs` | copies to cloud storage with rclone or the Proton Drive CLI |
+| `net/` | routes: direct, bound to a VPN adapter, proxy, Tor |
+| `scan.rs` | Microsoft Defender |
+| `components.rs` | optional helper programs with pinned checksums |
+| `bundle.rs` | downloads that consist of several files |
 | `http.rs` | client, requests, reading response headers |
 | `file.rs` | sparse files, safe names, checksums |
 | `store.rs`, `secret.rs` | atomic JSON file, DPAPI for credentials |
@@ -52,7 +61,29 @@ the error `changed` instead of mixing two versions.
 - The current in the header is drawn on a canvas and stops completely when nothing is loading.
 - `--hue` is the only value that changes with the accent colour; every tint derives from it in OKLCH.
 
-## Bridge
+## Routes
 
-`bridge.rs` accepts `GET /v1/ping` and `POST /v1/add`. It checks `Host` (DNS rebinding), `Origin` (web pages) and the token in
-constant time, and sends no CORS headers.
+Every item has one route: its own, that of its file type, or the global one. `net/` turns it into a client that can only use that
+way. For torrents an internal gate passes peers and trackers on through the proxy or Tor, UDP trackers and DHT are off there, and
+there is never a listening socket. If a route cannot be set up the item fails with `unprotected`; there is no fallback.
+
+## Terms
+
+`Engine::accept_terms` is the only way to record consent. Without it the engine itself refuses torrents and NZB files, also those
+meant for a cloud provider.
+
+## Window
+
+The window exists only while it is visible. Closing it ends WebView2 completely, and events for the page are kept until there is
+one again.
+
+## Browser link
+
+The browser starts `downdraft.exe` with the extension's id. That process reads one message from stdin and hands it to the app
+through a random port on 127.0.0.1. `bridge.json` holds the port and a secret that is new with every start. Before the helper
+sends anything, the app has to prove that it knows the secret; requests with an `Origin` or a foreign `Host` are refused.
+
+## Updates
+
+`latest.json` in the newest release points to the installer and its signature. The app downloads it in the background and installs
+it when it quits, when you ask for it, or after about 20 idle minutes without a window.

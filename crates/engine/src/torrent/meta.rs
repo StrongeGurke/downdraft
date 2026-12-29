@@ -1,0 +1,175 @@
+//! Reading and rewriting torrent files and magnet links.
+
+use crate::{
+    bundle,
+    model::{FileEntry, SourceKind},
+    Error, Result,
+};
+use librqbit_core::{
+    magnet::Magnet,
+    torrent_metainfo::{torrent_from_bytes, TorrentMetaV1Borrowed},
+};
+use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
+
+const MAX_FILES: usize = 100_000;
+
+#[derive(Debug, Clone)]
+pub struct Torrent {
+    pub name: String,
+    pub hash: String,
+    /// All files are selected; padding is not.
+    pub files: Vec<FileEntry>,
+    pub trackers: Vec<String>,
+    /// The bencoded `info` dictionary, byte for byte.
+    info: Vec<u8>,
+}
+
+impl Torrent {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let bad = || Error::Invalid("this is not a valid torrent file");
+        let meta: TorrentMetaV1Borrowed = torrent_from_bytes(bytes).map_err(|_| bad())?;
+        let info = meta.info.raw_bytes.as_ref().to_vec();
+        let hash = meta.info_hash.as_string();
+        let trackers = meta.iter_announce().filter_map(|t| std::str::from_utf8(t.as_ref()).ok()).map(str::to_owned).collect();
+        let valid = meta.info.data.validate().map_err(|_| bad())?;
+        let name = crate::file::sanitize(&valid.name_or_else(|| hash.clone()));
+        let mut files: Vec<FileEntry> = valid
+            .iter_file_details()
+            .take(MAX_FILES + 1)
+            .map(|f| FileEntry {
+                path: bundle::safe_path(f.filename.iter_components()),
+                size: f.len,
+                done: 0,
+                selected: !f.attrs().padding,
+            })
+            .collect();
+        if files.len() > MAX_FILES {
+            return Err(Error::Invalid("the torrent contains too many files"));
+        }
+        bundle::unique_paths(&mut files);
+        Ok(Self { name, hash, files, trackers, info })
+    }
+
+    /// The same torrent with other trackers. The info hash does not change.
+    pub fn with_trackers(&self, trackers: &[String]) -> Result<Vec<u8>> {
+        let text = |out: &mut Vec<u8>, s: &str| {
+            out.extend(format!("{}:", s.len()).bytes());
+            out.extend(s.bytes());
+        };
+        let mut out = vec![b'd'];
+        if let Some(first) = trackers.first() {
+            text(&mut out, "announce");
+            text(&mut out, first);
+            text(&mut out, "announce-list");
+            out.push(b'l');
+            for t in trackers {
+                out.push(b'l');
+                text(&mut out, t);
+                out.push(b'e');
+            }
+            out.push(b'e');
+        }
+        text(&mut out, "info");
+        out.extend_from_slice(&self.info);
+        out.push(b'e');
+        Ok(out)
+    }
+}
+
+pub fn magnet(link: &str) -> Result<Magnet> {
+    let m = Magnet::parse(link.trim()).map_err(|_| Error::Invalid("this is not a valid magnet link"))?;
+    m.as_id20().ok_or(Error::Invalid("torrents of version 2 only are not supported"))?;
+    Ok(m)
+}
+
+pub fn info_hash(link: &str) -> Result<String> {
+    Ok(magnet(link)?.as_id20().map(|h| h.as_string()).unwrap_or_default())
+}
+
+pub fn magnet_name(link: &str) -> Result<String> {
+    let m = magnet(link)?;
+    Ok(m.name.clone().filter(|n| !n.trim().is_empty()).map(|n| crate::file::sanitize(&n)).unwrap_or(info_hash(link)?))
+}
+
+pub fn rebuild_magnet(link: &Magnet, trackers: &[String]) -> String {
+    let mut out = format!("magnet:?xt=urn:btih:{}", link.as_id20().map(|h| h.as_string()).unwrap_or_default());
+    for t in trackers {
+        out.push_str("&tr=");
+        out.extend(utf8_percent_encode(t, NON_ALPHANUMERIC));
+    }
+    out
+}
+
+/// Tells torrent files and NZBs from their contents, not their name.
+pub fn inspect(bytes: &[u8]) -> Option<SourceKind> {
+    if bytes.starts_with(b"d") && Torrent::parse(bytes).is_ok() {
+        return Some(SourceKind::Torrent);
+    }
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]);
+    head.to_ascii_lowercase().contains("<nzb").then_some(SourceKind::Nzb)
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    /// Builds a torrent file for `files` (path components and contents).
+    pub fn build(name: &str, files: &[(&[&str], &[u8])], trackers: &[String]) -> Vec<u8> {
+        use sha1::{Digest, Sha1};
+        const PIECE: usize = 16 * 1024;
+        let all: Vec<u8> = files.iter().flat_map(|f| f.1).copied().collect();
+        let pieces: Vec<u8> = all.chunks(PIECE).flat_map(|c| Sha1::digest(c).to_vec()).collect();
+        let s = |v: &[u8]| [format!("{}:", v.len()).as_bytes(), v].concat();
+        let mut info = b"d5:filesl".to_vec();
+        for (path, data) in files {
+            info.extend(format!("d6:lengthi{}e4:pathl", data.len()).bytes());
+            path.iter().for_each(|p| info.extend(s(p.as_bytes())));
+            info.extend(b"ee");
+        }
+        info.extend(b"e4:name");
+        info.extend(s(name.as_bytes()));
+        info.extend(format!("12:piece lengthi{PIECE}e6:pieces").bytes());
+        info.extend(s(&pieces));
+        info.push(b'e');
+        Torrent { name: String::new(), hash: String::new(), files: vec![], trackers: vec![], info }
+            .with_trackers(trackers)
+            .unwrap()
+    }
+
+    #[test]
+    fn rewrites_trackers_without_touching_the_hash() {
+        let old = ["udp://a.example:1/announce".to_owned(), "https://b.example/announce".to_owned()];
+        let bytes = build("Name", &[(&["a.txt"], b"hello"), (&["d", "b.txt"], b"world")], &old);
+        let t = Torrent::parse(&bytes).unwrap();
+        assert_eq!((t.name.as_str(), t.trackers.as_slice()), ("Name", &old[..]));
+        assert_eq!(t.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["a.txt", "d/b.txt"]);
+        let bare = Torrent::parse(&t.with_trackers(&[]).unwrap()).unwrap();
+        assert!(bare.trackers.is_empty());
+        assert_eq!(bare.hash, t.hash);
+        assert_eq!(inspect(&bytes), Some(SourceKind::Torrent));
+    }
+
+    #[test]
+    fn hostile_names_are_tamed() {
+        let files: &[(&[&str], &[u8])] =
+            &[(&["C:evil.exe"], b"1"), (&["a.txt:hidden"], b"2"), (&["CON"], b"3"), (&["con"], b"4")];
+        let t = Torrent::parse(&build("..", files, &[])).unwrap();
+        assert_eq!(t.name, "download");
+        let paths: Vec<_> = t.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["C_evil.exe", "a.txt_hidden", "_CON", "_con (1)"]);
+        assert!(Torrent::parse(&build("x", &[(&["..", "up"], b"1")], &[])).is_err());
+        assert!(Torrent::parse(b"d4:infod").is_err() && Torrent::parse(b"").is_err());
+    }
+
+    #[test]
+    fn magnets() {
+        let hash = "0123456789abcdef0123456789abcdef01234567";
+        let link = format!("magnet:?xt=urn:btih:{hash}&dn=My%20File&tr=udp%3A%2F%2Ft.example%3A1&tr=https%3A%2F%2Fu.example%2Fa");
+        assert_eq!(info_hash(&link).unwrap(), hash);
+        assert_eq!(magnet_name(&link).unwrap(), "My File");
+        let m = magnet(&link).unwrap();
+        let only = rebuild_magnet(&m, &["https://u.example/a?x=1&y".into()]);
+        assert_eq!(magnet(&only).unwrap().trackers, ["https://u.example/a?x=1&y"]);
+        assert!(magnet("magnet:?dn=x").is_err() && magnet("https://x.example").is_err());
+    }
+}

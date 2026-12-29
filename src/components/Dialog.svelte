@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { t } from "../lib/i18n.svelte";
+  import { pop } from "../lib/motion";
   import Icon from "./Icon.svelte";
 
   let { title, width = 540, onclose, onsubmit, children, footer }: {
@@ -19,7 +20,7 @@
   });
 </script>
 
-<dialog bind:this={el} style:width="{width}px" aria-label={title} {onclose} oncancel={(e) => (e.preventDefault(), onclose())}>
+<dialog bind:this={el} transition:pop|global style:width="{width}px" aria-label={title} {onclose} oncancel={(e) => (e.preventDefault(), onclose())}>
   <form onsubmit={(e) => (e.preventDefault(), onsubmit?.())}>
     <header>
       <h2>{title}</h2>
@@ -41,17 +42,10 @@
     color: inherit;
     box-shadow: var(--shadow);
     overflow: hidden;
-    animation: fall 0.38s var(--ease);
   }
   dialog::backdrop {
     background: oklch(0.13 0.02 222 / 0.5);
     animation: fade 0.25s;
-  }
-  @keyframes fall {
-    from {
-      opacity: 0;
-      transform: translateY(-26px);
-    }
   }
   @keyframes fade {
     from {
@@ -67,15 +61,19 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 14px 14px 6px 20px;
+    gap: 12px;
+    padding: 14px 14px 8px 20px;
   }
   h2 {
-    font-size: 18px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-size: 20px;
     font-weight: 640;
-    font-stretch: 108%;
+    line-height: 1.25;
   }
   .content {
     display: grid;
+    grid-auto-rows: max-content;
     gap: 14px;
     padding: 8px 20px 20px;
     overflow-y: auto;

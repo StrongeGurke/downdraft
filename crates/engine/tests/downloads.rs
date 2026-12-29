@@ -14,8 +14,8 @@ const MB: usize = 1024 * 1024;
 fn engine(dir: &Path) -> Arc<Engine> {
     let e = Engine::start(dir.join("state.json"), dir.join("dl")).unwrap();
     let mut s = e.settings();
-    s.proxy_mode = ProxyMode::None;
-    s.use_category_dirs = false;
+    s.use_system_proxy = false;
+    s.scan = ScanMode::Off;
     e.set_settings(s).unwrap();
     e
 }
@@ -123,6 +123,71 @@ async fn resumes_after_restarting_the_app() {
     assert!(e.item(id).unwrap().downloaded > 6 * MB as u64);
     assert_file(&finished(&e, id).await, &data);
     assert!(s.sent.load(SeqCst) < 13 * MB as u64, "started over instead of resuming");
+}
+
+/// The process may die at any time, so the list on the disk can be older than
+/// the files next to it.
+#[tokio::test(flavor = "multi_thread")]
+async fn recognizes_its_files_after_a_crash() {
+    let (s, d, e) = setup().await;
+    let (state, data) = (d.path().join("state.json"), sample(8 * MB));
+    let mut page = Page::new(data.clone());
+    page.delay = Duration::from_millis(15);
+    let id = e.add(vec![url(&s.put("/a.bin", page.clone()))], true).unwrap()[0];
+    wait(&e, id, "progress", |i| i.downloaded > MB as u64).await;
+    let old = std::fs::read(&state).unwrap();
+    let listed: serde_json::Value = serde_json::from_slice(&old).unwrap();
+    assert_eq!(listed["items"][0]["fileName"], "a.bin", "the name is stored before the file exists");
+    assert_file(&finished(&e, id).await, &data);
+    e.shutdown().await.unwrap();
+    drop(e);
+
+    // Killed right after the download got its final name.
+    std::fs::write(&state, &old).unwrap();
+    s.sent.store(0, SeqCst);
+    let e = Engine::start(state.clone(), d.path().join("dl")).unwrap();
+    assert_file(&finished(&e, id).await, &data);
+    e.shutdown().await.unwrap();
+    drop(e);
+    assert_eq!(s.sent.load(SeqCst), 0, "loaded again");
+
+    // Killed right after the partial file was created.
+    let dl = d.path().join("dl");
+    std::fs::rename(dl.join("a.bin"), dl.join("a.bin.ddpart")).unwrap();
+    let mut early = listed;
+    early["items"][0]["segments"] = serde_json::json!([]);
+    std::fs::write(&state, early.to_string()).unwrap();
+    let e = Engine::start(state, dl.clone()).unwrap();
+    assert_file(&finished(&e, id).await, &data);
+    assert_eq!(std::fs::read_dir(dl).unwrap().count(), 1, "leftovers");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_sent_when_the_chosen_way_is_missing() {
+    let (s, _d, e) = setup().await;
+    let file = url(&s.put("/a.zip", Page::new(sample(MB))));
+    let stream = url(&s.put("/b.m3u8", Page::new(b"#EXTM3U\n".to_vec())));
+    let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut x = e.settings();
+    x.retries = 0;
+    x.proxy_url = format!("socks5://127.0.0.1:{dead}");
+    x.vpn_interface = "does not exist".into();
+    e.set_settings(x).unwrap();
+    for route in [Route::Proxy, Route::Tor, Route::Vpn] {
+        // Once for these downloads only and once for everything.
+        for global in [false, true] {
+            let mut x = e.settings();
+            x.route = if global { route } else { Route::Direct };
+            e.set_settings(x).unwrap();
+            let with = |d: &NewDownload| NewDownload { route: (!global).then_some(route), ..d.clone() };
+            assert!(e.probe(&with(&file)).await.is_err());
+            for id in e.add(vec![with(&file), with(&stream)], true).unwrap() {
+                assert_eq!(finished(&e, id).await.status, Status::Failed, "{route:?}");
+            }
+        }
+    }
+    let seen = s.requests.lock().unwrap().clone();
+    assert!(seen.is_empty(), "leaked: {seen:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -248,4 +313,30 @@ async fn reports_missing_files() {
     let id = e.add(vec![url(&u)], true).unwrap()[0];
     assert_eq!(finished(&e, id).await.error.unwrap().code, "expired");
     assert!(e.add(vec![url("file:///c:/windows/win.ini")], true).is_err());
+}
+
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "sets off the virus scanner"]
+async fn threats_are_not_kept() {
+    let (s, _d, e) = setup().await;
+    let mut settings = e.settings();
+    settings.scan = ScanMode::All;
+    e.set_settings(settings).unwrap();
+    // The harmless EICAR test file, reversed so that this source is not flagged.
+    let eicar: Vec<u8> = br"*H+H$!ELIF-TSET-SURIVITNA-DRADNATS-RACIE$}7)CC7)^P(45XZP\4[PA@%P!O5X".iter().rev().copied().collect();
+    let bad = s.put("/invoice.txt", Page::new(eicar));
+    let good = s.put("/letter.txt", Page::new(b"Dear Sir or Madam".to_vec()));
+    let ids = e.add(vec![url(&bad), url(&good)], true).unwrap();
+    let start = Instant::now();
+    while e.items().iter().any(|i| !matches!(i.status, Status::Completed | Status::Failed)) {
+        assert!(start.elapsed() < Duration::from_secs(180), "the scan takes too long");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let (bad, good) = (e.item(ids[0]).unwrap(), e.item(ids[1]).unwrap());
+    assert_eq!(good.status, Status::Completed);
+    assert_eq!(good.scan, Some(ScanState::Clean), "is Defender running?");
+    assert_eq!(bad.status, Status::Failed);
+    assert_eq!(bad.error.as_ref().unwrap().code, "threat");
+    assert!(!bad.path().exists());
 }

@@ -1,4 +1,4 @@
-import type { FinishAction, Loaded, NewDownload, Probe, Queue, Settings } from "./types";
+import type { Component, FinishAction, Interface, Loaded, NewDownload, NewsServer, Probe, Queue, Remote, Risk, Route, Settings, Update } from "./types";
 
 export interface Backend {
   invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
@@ -52,8 +52,35 @@ export const api = {
   removeQueue: (id: string) => call("remove_queue", { id }),
   setQueueRunning: (id: string, running: boolean) => call("set_queue_running", { id, running }),
   setSettings: (settings: Settings) => call("set_settings", { settings }),
-  newToken: () => call<string>("new_token"),
-  openFile: (id: number) => call("open_file", { id }),
+  setLogin: (id: number, username: string, password: string) => call("set_login", { id, username, password }),
+  sendTo: (ids: number[], destination: string) => call("send_to", { ids, destination }),
+  setSecret: (key: string, value: string) => call<string[]>("set_secret", { key, value }),
+  acceptTerms: () => call("accept_terms"),
+  interfaces: () => call<Interface[]>("interfaces"),
+  checkRoute: (route: Route) => call<{ ip: string; tor: boolean }>("check_route", { route }),
+  checkNews: (server: NewsServer, password: string | null) => call("check_news", { server, password }),
+  installComponent: (id: string) => call<Component[]>("install_component", { id }),
+  removeComponent: (id: string) => call<Component[]>("remove_component", { id }),
+  accountInfo: (account: string) => call<{ user: string; plan: string; expires: string }>("account_info", { account }),
+  library: (account: string) => call<Remote[]>("library", { account }),
+  fetchFromLibrary: (account: string, id: string, files: number[] | null, download: NewDownload) =>
+    call<number[]>("fetch_from_library", { account, id, files, download }),
+  deleteFromLibrary: (account: string, id: string) => call("delete_from_library", { account, id }),
+  airlock: (account: string, id: string) => call("airlock", { account, id }),
+  startSignIn: (provider: string) =>
+    call<{ deviceCode: string; code: string; url: string; interval: number }>("start_sign_in", { provider }),
+  finishSignIn: (provider: string, account: string, deviceCode: string) =>
+    call<boolean>("finish_sign_in", { provider, account, deviceCode }),
+  signInStorage: (destination: string) => call("sign_in_storage", { destination }),
+  checkStorage: (destination: string) => call("check_storage", { destination }),
+  forgetStorage: (destination: string) => call("forget_storage", { destination }),
+  /** Returns why the file could be dangerous instead of opening it. */
+  openFile: (id: number, confirmed = false) => call<Risk | null>("open_file", { id, confirmed }),
+  openUrl: (url: string) => call("open_url", { url }),
+  chooseDefaults: () => call("choose_defaults"),
+  installExtension: (browser: "firefox" | "chrome") => call("install_extension", { browser }),
+  checkUpdate: () => call<Update>("check_update"),
+  installUpdate: () => call("install_update"),
   revealFile: (id: number) => call("reveal_file", { id }),
   finishAction: (action: FinishAction) => call("finish_action", { action }),
 };

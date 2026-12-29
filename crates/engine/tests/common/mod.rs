@@ -1,5 +1,7 @@
 //! A small HTTP/1.1 server whose misbehaviour can be configured per file.
 
+#![allow(dead_code)]
+
 use std::{
     collections::HashMap,
     sync::{
@@ -173,4 +175,50 @@ pub fn sample(len: usize) -> Vec<u8> {
     }
     v.truncate(len);
     v
+}
+
+/// A SOCKS5 proxy that records where clients want to go.
+#[derive(Default)]
+pub struct Socks {
+    pub port: u16,
+    pub targets: Mutex<Vec<String>>,
+}
+
+impl Socks {
+    pub async fn start() -> Arc<Self> {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let s = Arc::new(Self { port: l.local_addr().unwrap().port(), ..Default::default() });
+        let me = s.clone();
+        tokio::spawn(async move {
+            while let Ok((c, _)) = l.accept().await {
+                tokio::spawn(me.clone().serve(c));
+            }
+        });
+        s
+    }
+
+    async fn serve(self: Arc<Self>, mut c: TcpStream) -> Option<()> {
+        use tokio::io::AsyncReadExt;
+        let mut b = [0u8; 2];
+        c.read_exact(&mut b).await.ok()?;
+        let mut methods = vec![0; b[1] as usize];
+        c.read_exact(&mut methods).await.ok()?;
+        c.write_all(&[5, 0]).await.ok()?;
+        let mut head = [0u8; 4];
+        c.read_exact(&mut head).await.ok()?;
+        let host = match head[3] {
+            1 => std::net::Ipv4Addr::from(c.read_u32().await.ok()?).to_string(),
+            3 => {
+                let mut name = vec![0; c.read_u8().await.ok()? as usize];
+                c.read_exact(&mut name).await.ok()?;
+                String::from_utf8(name).ok()?
+            }
+            _ => return None,
+        };
+        let port = c.read_u16().await.ok()?;
+        self.targets.lock().unwrap().push(format!("{host}:{port}"));
+        let mut to = TcpStream::connect((host.as_str(), port)).await.ok()?;
+        c.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await.ok()?;
+        tokio::io::copy_bidirectional(&mut c, &mut to).await.ok().map(drop)
+    }
 }
