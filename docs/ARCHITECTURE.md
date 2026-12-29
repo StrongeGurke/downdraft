@@ -86,4 +86,4 @@ sends anything, the app has to prove that it knows the secret; requests with an 
 ## Updates
 
 `latest.json` in the newest release points to the installer and its signature. The app downloads it in the background and installs
-it when it quits, when you ask for it, or after about 20 idle minutes without a window.
+it when it quits, when you ask for it, or after 10 to 20 idle minutes without a window.
