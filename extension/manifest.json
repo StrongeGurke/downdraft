@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "Downdraft",
+  "description": "__MSG_description__",
+  "version": "0.1.0",
+  "default_locale": "en",
+  "minimum_chrome_version": "121",
+  "icons": { "32": "icons/32.png", "128": "icons/128.png" },
+  "permissions": ["downloads", "cookies", "contextMenus", "storage", "scripting", "activeTab", "webRequest"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js", "scripts": ["background.js"] },
+  "action": { "default_popup": "popup.html", "default_icon": "icons/32.png" },
+  "options_ui": { "page": "options.html" },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "downdraft@strongegurke.github.io",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": { "required": ["none"] }
+    }
+  }
+}

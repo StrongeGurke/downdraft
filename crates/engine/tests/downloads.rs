@@ -1,0 +1,251 @@
+mod common;
+
+use common::{sample, Page, Server};
+use downdraft_engine::*;
+use std::{
+    path::Path,
+    sync::{atomic::Ordering::SeqCst, Arc},
+    time::{Duration, Instant},
+};
+use tempfile::TempDir;
+
+const MB: usize = 1024 * 1024;
+
+fn engine(dir: &Path) -> Arc<Engine> {
+    let e = Engine::start(dir.join("state.json"), dir.join("dl")).unwrap();
+    let mut s = e.settings();
+    s.proxy_mode = ProxyMode::None;
+    s.use_category_dirs = false;
+    e.set_settings(s).unwrap();
+    e
+}
+
+async fn setup() -> (Arc<Server>, TempDir, Arc<Engine>) {
+    let dir = tempfile::tempdir().unwrap();
+    let e = engine(dir.path());
+    (Server::start().await, dir, e)
+}
+
+fn url(u: &str) -> NewDownload {
+    NewDownload { url: u.into(), ..Default::default() }
+}
+
+async fn wait(e: &Engine, id: Id, what: &str, ok: impl Fn(&Item) -> bool) -> Item {
+    let start = Instant::now();
+    loop {
+        let item = e.item(id).unwrap();
+        if ok(&item) {
+            return item;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "timeout waiting for {what}: {item:?}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+async fn finished(e: &Engine, id: Id) -> Item {
+    wait(e, id, "end", |i| matches!(i.status, Status::Completed | Status::Failed)).await
+}
+
+#[track_caller]
+fn assert_file(item: &Item, data: &[u8]) {
+    assert_eq!(item.status, Status::Completed, "{:?}", item.error);
+    assert!(std::fs::read(item.path()).unwrap() == data, "content differs");
+    assert!(!item.part_path().exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn segmented_download_is_complete_and_parallel() {
+    let (s, _d, e) = setup().await;
+    let data = sample(12 * MB + 123);
+    let mut page = Page::new(data.clone());
+    page.delay = Duration::from_millis(3);
+    page.headers = "Content-Disposition: attachment; filename=\"my file.zip\"\r\n".into();
+    let id = e.add(vec![url(&s.put("/x", page))], true).unwrap()[0];
+    let item = finished(&e, id).await;
+    assert_file(&item, &data);
+    assert_eq!(item.file_name, "my file.zip");
+    assert_eq!(item.category, "archive");
+    assert!(s.peak.load(SeqCst) >= 6, "peak {}", s.peak.load(SeqCst));
+    if cfg!(windows) {
+        let mut zone = item.path().into_os_string();
+        zone.push(":Zone.Identifier");
+        assert!(std::fs::read_to_string(zone).unwrap().contains("ZoneId=3"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn servers_without_ranges_or_length() {
+    let (s, _d, e) = setup().await;
+    let data = sample(3 * MB);
+    let mut plain = Page::new(data.clone());
+    plain.ranges = false;
+    let mut chunked = plain.clone();
+    chunked.chunked = true;
+    let urls = [s.put("/plain.bin", plain), s.put("/chunked.bin", chunked), s.put("/empty.bin", Page::new(vec![]))];
+    let ids = e.add(urls.iter().map(|u| url(u)).collect(), true).unwrap();
+    for (id, want) in ids.iter().zip([&data[..], &data[..], &[]]) {
+        assert_file(&finished(&e, *id).await, want);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn survives_dropped_connections_and_connection_limits() {
+    let (s, _d, e) = setup().await;
+    let data = sample(8 * MB);
+    let mut dropping = Page::new(data.clone());
+    dropping.broken = 4;
+    let a = e.add(vec![url(&s.put("/drop.bin", dropping))], true).unwrap()[0];
+    assert_file(&finished(&e, a).await, &data);
+
+    let mut limited = Page::new(data.clone());
+    limited.max_parallel = 2;
+    limited.delay = Duration::from_millis(2);
+    let b = e.add(vec![url(&s.put("/limited.bin", limited))], true).unwrap()[0];
+    assert_file(&finished(&e, b).await, &data);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resumes_after_restarting_the_app() {
+    let (s, d, e) = setup().await;
+    let data = sample(16 * MB);
+    let mut page = Page::new(data.clone());
+    page.delay = Duration::from_millis(15);
+    let id = e.add(vec![url(&s.put("/big.bin", page.clone()))], true).unwrap()[0];
+    wait(&e, id, "progress", |i| i.downloaded > 6 * MB as u64).await;
+    e.shutdown().await.unwrap();
+    drop(e);
+
+    page.delay = Duration::ZERO;
+    s.put("/big.bin", page);
+    let before = s.sent.swap(0, SeqCst);
+    assert!(before < 15 * MB as u64, "test server was too fast");
+    let e = Engine::start(d.path().join("state.json"), d.path().join("dl")).unwrap();
+    assert!(e.item(id).unwrap().downloaded > 6 * MB as u64);
+    assert_file(&finished(&e, id).await, &data);
+    assert!(s.sent.load(SeqCst) < 13 * MB as u64, "started over instead of resuming");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn detects_a_changed_file_and_restarts() {
+    let (s, _d, e) = setup().await;
+    let mut page = Page::new(sample(8 * MB));
+    page.delay = Duration::from_millis(20);
+    let id = e.add(vec![url(&s.put("/c.bin", page.clone()))], true).unwrap()[0];
+    wait(&e, id, "progress", |i| i.downloaded > MB as u64).await;
+    e.pause(&[id]);
+    wait(&e, id, "pause", |i| i.status == Status::Paused).await;
+
+    let mut data = sample(8 * MB);
+    data.reverse();
+    let mut changed = Page::new(data.clone());
+    changed.etag = "\"v2\"";
+    s.put("/c.bin", changed);
+    e.resume(&[id]);
+    let item = finished(&e, id).await;
+    assert_eq!(item.error.unwrap().code, "changed");
+    e.restart(&[id]).await;
+    assert_file(&wait(&e, id, "restart", |i| i.status == Status::Completed).await, &data);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn credentials_stay_on_their_host_and_off_the_disk() {
+    let (s, d, e) = setup().await;
+    let other = Server::start().await;
+    let data = sample(3 * MB);
+    let target = other.put("/real.bin", Page::new(data.clone()));
+    let mut page = Page::new(vec![]);
+    page.redirect = Some(target);
+    let u = s.put("/r", page).replace("http://", "http://me:s3cret@");
+    let mut new = url(&u);
+    new.secrets.cookie = "session=topsecret".into();
+    let id = e.add(vec![new], true).unwrap()[0];
+    let item = finished(&e, id).await;
+    assert_file(&item, &data);
+    assert!(!item.url.contains("s3cret"));
+
+    let own = s.requests.lock().unwrap().join("").to_lowercase();
+    assert!(own.contains("authorization: basic") && own.contains("session=topsecret"));
+    let foreign = other.requests.lock().unwrap().join("").to_lowercase();
+    assert!(!foreign.contains("authorization") && !foreign.contains("topsecret"), "{foreign}");
+
+    e.shutdown().await.unwrap();
+    let saved = std::fs::read_to_string(d.path().join("state.json")).unwrap();
+    assert!(!saved.contains("s3cret") && !saved.contains("topsecret"));
+    assert!(!serde_json::to_string(&item).unwrap().contains("s3cret"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn checks_checksums() {
+    use sha2::{Digest, Sha256};
+    let (s, _d, e) = setup().await;
+    let data = sample(MB);
+    let u = s.put("/sum.bin", Page::new(data.clone()));
+    let good: String = Sha256::digest(&data).iter().map(|b| format!("{b:02x}")).collect();
+    let with = |sum: &str| NewDownload { checksum: Some(sum.into()), ..url(&u) };
+    let ids = e.add(vec![with(&good), with(&"0".repeat(64))], true).unwrap();
+    assert_file(&finished(&e, ids[0]).await, &data);
+    assert_eq!(finished(&e, ids[1]).await.error.unwrap().code, "checksum");
+    assert!(e.add(vec![with("nonsense")], true).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn respects_queues_and_speed_limit() {
+    let (s, _d, e) = setup().await;
+    e.save_queue(Queue { id: "night".into(), running: false, max_active: 1, ..Default::default() });
+    let u = s.put("/q.bin", Page::new(sample(2 * MB)));
+    let new = || NewDownload { queue: Some("night".into()), speed_limit: 4 * MB as u64, ..url(&u) };
+    let ids = e.add(vec![new(), new(), new()], true).unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(e.items().iter().all(|i| i.status == Status::Queued), "stopped queue must not start");
+
+    let start = Instant::now();
+    e.set_queue_running("night", true);
+    while !e.items().iter().all(|i| i.status == Status::Completed) {
+        assert!(e.items().iter().filter(|i| i.status == Status::Active).count() <= 1);
+        assert!(start.elapsed() < Duration::from_secs(15));
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    // 6 MB one after another at 4 MB/s.
+    assert!(start.elapsed() > Duration::from_millis(1000), "{:?}", start.elapsed());
+    let names: Vec<_> = e.items().into_iter().map(|i| i.file_name).collect();
+    assert_eq!(names, ["q.bin", "q (1).bin", "q (2).bin"]);
+
+    e.remove(&ids[..1], false).await.unwrap();
+    assert_eq!(e.items().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn downloads_encrypted_hls_streams() {
+    use aes::cipher::{block_padding::Pkcs7, BlockEncryptMut, KeyIvInit};
+    let (s, _d, e) = setup().await;
+    let key = [7u8; 16];
+    let clear: Vec<Vec<u8>> = (0..12).map(|i| sample(100_000 + i * 17)).collect();
+    let mut list = String::from("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:3\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n");
+    for (i, c) in clear.iter().enumerate() {
+        let iv = (i as u128 + 3).to_be_bytes();
+        let enc = cbc::Encryptor::<aes::Aes128>::new(&key.into(), &iv.into()).encrypt_padded_vec_mut::<Pkcs7>(c);
+        s.put(&format!("/v/{i}.ts"), Page::new(enc));
+        list += &format!("#EXTINF:4,\n{i}.ts\n");
+    }
+    s.put("/v/key", Page::new(key.to_vec()));
+    s.put("/v/hi.m3u8", Page::new((list + "#EXT-X-ENDLIST\n").into_bytes()));
+    let master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nlo.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2\nhi.m3u8\n";
+    let u = s.put("/v/movie.m3u8", Page::new(master.into()));
+
+    let probe = e.probe(&url(&u)).await.unwrap();
+    assert_eq!((probe.kind, probe.file_name.as_str()), (Kind::Hls, "movie.ts"));
+    let id = e.add(vec![url(&u)], true).unwrap()[0];
+    let item = finished(&e, id).await;
+    assert_file(&item, &clear.concat());
+    assert_eq!(item.file_name, "movie.ts");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reports_missing_files() {
+    let (s, _d, e) = setup().await;
+    let u = format!("http://127.0.0.1:{}/nope", s.port);
+    assert_eq!(e.probe(&url(&u)).await.unwrap_err().code(), "expired");
+    let id = e.add(vec![url(&u)], true).unwrap()[0];
+    assert_eq!(finished(&e, id).await.error.unwrap().code, "expired");
+    assert!(e.add(vec![url("file:///c:/windows/win.ini")], true).is_err());
+}

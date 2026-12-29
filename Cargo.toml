@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = ["crates/engine", "src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/StrongeGurke/downdraft"
+rust-version = "1.95"
+
+[profile.dev.package."*"]
+opt-level = 1
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

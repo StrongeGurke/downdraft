@@ -1,0 +1,11 @@
+node_modules/
+target/
+dist/
+.local/
+.claude/
+.superpowers/
+*.log
+.env*
+.vscode/
+.idea/
+src-tauri/gen/

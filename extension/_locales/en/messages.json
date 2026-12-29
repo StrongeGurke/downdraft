@@ -1,0 +1,18 @@
+{
+  "description": { "message": "Sends downloads and media from the browser to the Downdraft app on this computer." },
+  "menuLink": { "message": "Download with Downdraft" },
+  "menuPage": { "message": "Download all file links on this page" },
+  "intercept": { "message": "Catch browser downloads" },
+  "connected": { "message": "Connected" },
+  "unpaired": { "message": "Wrong pairing code" },
+  "offline": { "message": "Downdraft is not running" },
+  "media": { "message": "Media on this page" },
+  "noMedia": { "message": "No video or audio found yet. Start playback, then open this again." },
+  "options": { "message": "Options" },
+  "port": { "message": "Port" },
+  "token": { "message": "Pairing code" },
+  "tokenHint": { "message": "Copy both from Downdraft: Settings, Browser." },
+  "minSize": { "message": "Leave smaller files to the browser (KB)" },
+  "skip": { "message": "Never catch these file types" },
+  "save": { "message": "Save and test" }
+}

@@ -1,0 +1,18 @@
+{
+  "description": { "message": "Übergibt Downloads und Medien aus dem Browser an die Downdraft-App auf diesem Computer." },
+  "menuLink": { "message": "Mit Downdraft herunterladen" },
+  "menuPage": { "message": "Alle Datei-Links dieser Seite herunterladen" },
+  "intercept": { "message": "Browser-Downloads übernehmen" },
+  "connected": { "message": "Verbunden" },
+  "unpaired": { "message": "Falscher Kopplungscode" },
+  "offline": { "message": "Downdraft läuft nicht" },
+  "media": { "message": "Medien auf dieser Seite" },
+  "noMedia": { "message": "Noch kein Video oder Audio gefunden. Starte die Wiedergabe und öffne das hier erneut." },
+  "options": { "message": "Optionen" },
+  "port": { "message": "Port" },
+  "token": { "message": "Kopplungscode" },
+  "tokenHint": { "message": "Kopiere beides aus Downdraft: Einstellungen, Browser." },
+  "minSize": { "message": "Kleinere Dateien dem Browser überlassen (KB)" },
+  "skip": { "message": "Diese Dateitypen nie übernehmen" },
+  "save": { "message": "Speichern und testen" }
+}
