@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { duration, parts, rate } from "../lib/format";
   import { t } from "../lib/i18n.svelte";
   import { store } from "../lib/store.svelte";
@@ -6,7 +7,18 @@
   import Digits from "./Digits.svelte";
   import Icon from "./Icon.svelte";
 
-  const [value, unit] = $derived(parts(store.speed));
+  // A new value every second leaves the digits time to come to rest.
+  let shown = $state(0);
+  const running = $derived(store.speed > 0);
+  $effect(() => {
+    const show = () => (shown = untrack(() => store.speed));
+    show();
+    if (!running) return;
+    const timer = setInterval(show, 1000);
+    return () => clearInterval(timer);
+  });
+  const [value, unit] = $derived(parts(shown));
+  let width = $state(340);
   const routes = $derived([...new Set(store.active.map((r) => r.route ?? (r.kind === "torrent" || r.kind === "usenet" ? store.settings.p2pRoute : store.settings.route)))].filter((r) => r !== "direct"));
 
   // A soft light follows the pointer; it is only ever moved, never repainted.
@@ -20,8 +32,8 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <header onpointermove={follow}>
   <div class="glow decor" bind:this={glow}></div>
-  <div class="flow"><Current history={store.history} streaks={64} /></div>
-  <div class="read">
+  <div class="flow" style:--read="{width}px"><Current history={store.history} streaks={64} /></div>
+  <div class="read" bind:clientWidth={width}>
     <p class="speed"><Digits {value} /><span class="unit">{unit}/s</span></p>
     <p class="sub">
       {#if store.active.length}
@@ -80,7 +92,7 @@
     position: absolute;
     inset: 0;
     /* Keeps the readout legible. */
-    mask-image: linear-gradient(90deg, transparent 40px, #0003 180px, #000 340px);
+    mask-image: linear-gradient(90deg, transparent calc(var(--read) + 24px), #000 calc(var(--read) + 170px));
   }
   .read,
   .actions {

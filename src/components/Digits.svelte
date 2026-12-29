@@ -25,7 +25,7 @@
   }
   .strip {
     display: block;
-    transition: transform 0.5s var(--ease);
+    transition: transform 0.36s var(--ease);
   }
   i {
     display: block;

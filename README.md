@@ -2,7 +2,7 @@
 <h1 align="center">Downdraft</h1>
 <p align="center">A fast, modern download manager for Windows. Free, open source, written in Rust.</p>
 
-![Downdraft with three running downloads and the details panel](docs/images/dark.webp)
+![Downdraft with several running downloads](docs/images/dark.webp)
 
 Downdraft splits files into segments, loads them over several connections at once and picks up where it left off after a
 pause, a crash or a restart. It also loads torrents and Usenet, works with cloud services such as TorBox, and can copy finished
