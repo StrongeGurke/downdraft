@@ -28,6 +28,20 @@ pub enum Error {
     NotFound,
     #[error("{0}")]
     Invalid(&'static str),
+    /// The chosen VPN is not connected.
+    #[error("the VPN is not connected, so nothing is transferred")]
+    Unprotected,
+    /// An optional component has to be installed first.
+    #[error("component not installed: {0}")]
+    Missing(&'static str),
+    #[error("the virus scanner found a threat")]
+    Threat,
+    #[error("{0}")]
+    Provider(String),
+    #[error("the terms for torrents and Usenet have not been accepted")]
+    Consent,
+    #[error("only encrypted connections are allowed")]
+    Insecure,
 }
 
 impl Error {
@@ -48,13 +62,19 @@ impl Error {
             Error::Unsupported(_) => "unsupported",
             Error::NotFound => "notFound",
             Error::Invalid(_) => "invalid",
+            Error::Unprotected => "unprotected",
+            Error::Missing(_) => "missing",
+            Error::Threat => "threat",
+            Error::Provider(_) => "provider",
+            Error::Consent => "consent",
+            Error::Insecure => "insecure",
         }
     }
 
     /// Whether trying the same request again can reasonably succeed.
     pub fn is_transient(&self) -> bool {
         match self {
-            Error::Network(_) | Error::Incomplete => true,
+            Error::Network(_) | Error::Incomplete | Error::Unprotected => true,
             Error::Status(code) => matches!(code, 408 | 425 | 429 | 500..=599),
             _ => false,
         }

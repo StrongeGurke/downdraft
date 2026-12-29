@@ -3,7 +3,10 @@
 //! The engine is UI agnostic: create an [`Engine`], subscribe to its
 //! [`Event`]s and drive it through its methods.
 
+mod archive;
 mod batch;
+mod bundle;
+mod components;
 mod engine;
 mod error;
 mod file;
@@ -12,12 +15,36 @@ mod http;
 mod job;
 mod limiter;
 mod model;
+pub mod net;
+mod process;
+mod providers;
+mod scan;
 mod schedule;
 mod secret;
 mod segments;
+mod services;
+mod storage;
 mod store;
+mod torrent;
+mod usenet;
 
 pub use batch::{expand, extract_urls};
+pub use components::Component;
 pub use engine::{Engine, NewDownload, Probe};
 pub use error::{Error, Result};
 pub use model::*;
+pub use providers::{AccountInfo, Provider, Remote, RemoteFile, SignIn, PROVIDERS};
+pub use services::{ComponentState, RouteCheck};
+pub use storage::{Service, SERVICES};
+
+/// Random bytes from the system as lower-case hex.
+pub fn random_hex(bytes: usize) -> String {
+    let mut b = vec![0u8; bytes];
+    getrandom::fill(&mut b).expect("the system has no random numbers");
+    b.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Comparison whose duration does not reveal how much of a secret matches.
+pub fn same_secret(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0, |d, (x, y)| d | (x ^ y)) == 0
+}

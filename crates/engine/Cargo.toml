@@ -12,29 +12,49 @@ aes = "0.8"
 cbc = "0.1"
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+getrandom = "0.3"
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 md-5 = "0.10"
+# Its default features would add a second TLS stack.
+librqbit = { version = "9.1", default-features = false, features = ["disable-upload"] }
+anyhow = "1"
+bytes = "1"
+librqbit-core = { version = "9.1", default-features = false, features = ["sha1-crypto-hash"] }
+librqbit-sha1-wrapper = { version = "9.1", default-features = false, features = ["sha1-crypto-hash"] }
+native-tls = "0.2"
 percent-encoding = "2"
+quick-xml = "0.38"
+rust-par2 = "0.2"
 # HTTP/2 is left out on purpose: it would multiplex all segments over a single
 # TCP connection, which defeats segmented downloading.
-reqwest = { version = "0.13", default-features = false, features = ["native-tls", "stream", "socks", "system-proxy"] }
+reqwest = { version = "0.13", default-features = false, features = ["form", "json", "multipart", "native-tls", "query", "stream", "socks", "system-proxy"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+simd-yenc = "0.2"
+socket2 = "0.6"
 thiserror = "2"
 trash = "5"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "net", "io-util"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "net", "io-util", "process"] }
+tokio-native-tls = "0.3"
 tokio-util = "0.7"
 url = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_Networking_WinSock",
+  "Win32_Security",
   "Win32_Security_Cryptography",
   "Win32_System_IO",
   "Win32_System_Ioctl",
+  "Win32_System_JobObjects",
+  "Win32_System_Threading",
 ] }
 
 [dev-dependencies]
+sha1 = "0.10"
 tempfile = "3"
 cbc = { version = "0.1", features = ["alloc"] }

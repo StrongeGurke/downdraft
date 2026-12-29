@@ -1,10 +1,12 @@
 use crate::{
-    file, hls,
+    archive, bundle, file, hls,
     http::{self, Meta, Range, Spec},
     limiter::Limiter,
-    model::{Item, Kind},
+    model::{AfterAction, Id, Item, Kind, Route, ScanState, Settings, Stage},
+    net::Router,
+    providers, scan,
     segments::SegmentTable,
-    Error, Result,
+    storage, torrent, usenet, Engine, Error, Result,
 };
 use reqwest::{Client, Response};
 use std::{
@@ -13,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed},
-        Arc, Mutex,
+        Arc, Mutex, Weak,
     },
     time::{Duration, Instant},
 };
@@ -36,6 +38,14 @@ pub struct Live {
     pub written: AtomicU64,
     pub hls_done: AtomicUsize,
     pub estimate: AtomicU64,
+    /// Share of the global limit for transfers that limit themselves.
+    pub share: AtomicU64,
+    pub uploaded: AtomicU64,
+    /// Speed a cloud provider reports for its own download.
+    pub remote_speed: AtomicU64,
+    /// Progress per file of a bundle.
+    pub files: Mutex<Vec<u64>>,
+    stage: Mutex<(Stage, Option<u8>)>,
 }
 
 impl Live {
@@ -48,7 +58,32 @@ impl Live {
             written: AtomicU64::new(0),
             hls_done: AtomicUsize::new(0),
             estimate: AtomicU64::new(0),
+            share: AtomicU64::new(0),
+            uploaded: AtomicU64::new(0),
+            remote_speed: AtomicU64::new(0),
+            files: Mutex::default(),
+            stage: Mutex::default(),
         }
+    }
+
+    pub fn set_stage(&self, stage: Stage) {
+        let mut s = self.stage.lock().unwrap();
+        if s.0 != stage {
+            *s = (stage, None);
+        }
+    }
+
+    pub fn set_percent(&self, percent: Option<u8>) {
+        self.stage.lock().unwrap().1 = percent;
+    }
+
+    pub fn stage(&self) -> (Stage, Option<u8>) {
+        *self.stage.lock().unwrap()
+    }
+
+    /// The tighter of the own and the global limit, 0 is unlimited.
+    pub fn allowance(&self) -> u64 {
+        [self.limiter.rate(), self.share.load(Relaxed)].into_iter().filter(|&r| r > 0).min().unwrap_or(0)
     }
 }
 
@@ -58,15 +93,65 @@ pub type OnMeta = Box<dyn Fn(&Meta) -> Result<PathBuf> + Send + Sync>;
 pub struct Ctx {
     pub client: Client,
     pub spec: Spec,
+    /// Name that is better than what the server would tell.
+    pub name: Option<String>,
     pub global: Arc<Limiter>,
     pub live: Arc<Live>,
     pub cancel: CancellationToken,
     pub connections: u32,
     pub retries: u32,
     pub on_meta: OnMeta,
+    pub settings: Arc<Settings>,
+    pub net: Arc<Router>,
+    pub route: Route,
+    /// Folder for torrent and NZB files of unfinished downloads.
+    pub sources: PathBuf,
+    /// Folder for optional helper programs.
+    pub components: PathBuf,
+    pub engine: Weak<Engine>,
+}
+
+/// The part of [`Ctx`] that worker tasks can own.
+pub struct Light {
+    pub net: Arc<Router>,
+    pub route: Route,
+    pub live: Arc<Live>,
+    pub global: Arc<Limiter>,
+    pub retries: u32,
+}
+
+impl Light {
+    pub async fn throttle(&self, n: usize) {
+        self.live.received.fetch_add(n as u64, Relaxed);
+        self.global.acquire(n).await;
+        self.live.limiter.acquire(n).await;
+    }
 }
 
 impl Ctx {
+    pub fn clone_light(&self) -> Arc<Light> {
+        Arc::new(Light {
+            net: self.net.clone(),
+            route: self.route,
+            live: self.live.clone(),
+            global: self.global.clone(),
+            retries: self.retries,
+        })
+    }
+
+    pub fn engine(&self) -> Result<Arc<Engine>> {
+        self.engine.upgrade().ok_or(Error::Cancelled)
+    }
+
+    pub fn source_path(&self, id: Id, kind: &str) -> PathBuf {
+        self.sources.join(format!("{id}.{kind}"))
+    }
+
+    pub fn write_source(&self, id: Id, kind: &str, data: &[u8]) -> Result<()> {
+        std::fs::create_dir_all(&self.sources)?;
+        Ok(std::fs::write(self.source_path(id, kind), data)?)
+    }
+
     pub async fn cancellable<T>(&self, f: impl Future<Output = T>) -> Result<T> {
         tokio::select! {
             biased;
@@ -106,13 +191,135 @@ impl Ctx {
     }
 }
 
-/// Runs a download to completion and returns the path of the finished file.
-pub async fn run(ctx: Ctx, item: Item) -> Result<PathBuf> {
-    let part = if item.kind == Kind::Hls { hls::run(&ctx, &item, None).await? } else { run_http(ctx, &item).await? };
-    if let Some(sum) = &item.checksum {
+/// What a finished job leaves behind.
+#[derive(Debug, Default)]
+pub struct Outcome {
+    /// Missing if everything stays at a provider.
+    pub path: Option<PathBuf>,
+    pub scan: Option<ScanState>,
+    /// The local copy was removed after the upload.
+    pub moved: bool,
+    /// The download is fine, but the copy to the cloud storage failed.
+    pub problem: Option<Error>,
+}
+
+/// Runs a download to completion, including everything that follows it.
+pub async fn run(mut ctx: Ctx, item: Item) -> Result<Outcome> {
+    if item.completed_at.is_some() {
+        // Only the copy to a cloud storage is missing.
+        let mut out = Outcome { scan: item.scan, ..Outcome::default() };
+        send(&ctx, item.upload.as_deref(), &item.path(), &mut out).await;
+        out.path = Some(item.path());
+        return Ok(out);
+    }
+    let part = match item.kind {
+        Kind::Remote => return providers::run(&ctx, &item).await.map(|()| Outcome::default()),
+        Kind::Torrent => torrent::run(&ctx, &item).await?,
+        Kind::Usenet => usenet::run(&ctx, &item).await?,
+        Kind::Http | Kind::Hls => {
+            let _tor = (ctx.route == Route::Tor).then(|| ctx.net.tor.lease());
+            prepare(&mut ctx, &item).await?;
+            let ctx = Arc::new(ctx);
+            let part = if item.kind == Kind::Hls { hls::run(&ctx, &item, None).await? } else { run_http(&ctx, &item).await? };
+            return finish(&ctx, &item, part).await;
+        }
+    };
+    finish(&ctx, &item, part).await
+}
+
+/// Finds the way to the file: opens the route and, for files at a provider,
+/// asks for a fresh address.
+async fn prepare(ctx: &mut Ctx, item: &Item) -> Result<()> {
+    let engine = ctx.engine()?;
+    if ctx.route != Route::Direct {
+        ctx.live.set_stage(Stage::Connecting);
+        let isolate = format!("h{}", item.id);
+        ctx.client = ctx.retry(|| engine.client_for(ctx.route, &isolate)).await?;
+    }
+    let mut item = item.clone();
+    let resolved = if let Some(o) = &item.origin {
+        ctx.live.set_stage(Stage::Connecting);
+        let api = engine.provider_api(&o.account).await?;
+        Some(ctx.retry(|| api.link(&o.reference)).await?)
+    } else if let Some(account) = engine.unlocking_account(&item).await {
+        ctx.live.set_stage(Stage::Connecting);
+        let api = engine.provider_api(&account).await?;
+        Some(ctx.retry(|| api.unlock(&item.url, &item.secrets.password)).await?)
+    } else {
+        None
+    };
+    if let Some(direct) = resolved {
+        // What belongs to the original address must not reach the new one.
+        item.url = direct.url.into();
+        item.secrets = Default::default();
+        item.referer = None;
+        ctx.name = direct.name;
+    }
+    ctx.spec = Spec::new(&item, &ctx.settings)?;
+    ctx.live.set_stage(Stage::Transfer);
+    Ok(())
+}
+
+async fn finish(ctx: &Ctx, item: &Item, part: PathBuf) -> Result<Outcome> {
+    if let Some(sum) = item.checksum.as_ref().filter(|_| part.is_file()) {
+        ctx.live.set_stage(Stage::Verifying);
         file::verify_checksum(part.clone(), sum.clone()).await?;
     }
-    finalize(&part)
+    // Name and type may have changed since the start.
+    let item = ctx.engine()?.item(item.id)?;
+    let category = category(&ctx.settings, &item, &part);
+    let mut out = Outcome::default();
+    if ctx.settings.scans(&category) {
+        // Before the file gets its final name, so nothing opens it early.
+        ctx.live.set_stage(Stage::Scanning);
+        let state = ctx.cancellable(scan::scan(&part)).await?;
+        out.scan = Some(state);
+        if state == ScanState::Threat {
+            return Err(Error::Threat);
+        }
+    }
+    let path = if part.is_dir() { bundle::finalize(&part)? } else { finalize(&part)? };
+    let rule = ctx.settings.category(&category);
+    if rule.is_some_and(|c| c.after == AfterAction::Extract) && archive::is_first_volume(&path) {
+        ctx.live.set_stage(Stage::Extracting);
+        // The archive itself is fine, so trouble here is no failed download.
+        if let (Some(tool), Some(dir)) = (archive::find(&ctx.components), path.parent()) {
+            let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            let into = dir.join(file::unique_name(dir, &stem, |_| false));
+            let password = Some(item.secrets.password.as_str()).filter(|p| !p.is_empty());
+            let _ = ctx.cancellable(archive::extract(&tool, &path, &into, password, &ctx.live)).await;
+        }
+    }
+    let target = item.upload.as_deref().or(rule.and_then(|c| c.upload.as_deref()));
+    send(ctx, target, &path, &mut out).await;
+    out.path = Some(path);
+    Ok(out)
+}
+
+/// Copies the result to a cloud storage. Trouble there does not undo the
+/// download.
+async fn send(ctx: &Ctx, target: Option<&str>, path: &Path, out: &mut Outcome) {
+    let Some(dest) = target.and_then(|id| ctx.settings.destinations.iter().find(|d| d.id == id)) else { return };
+    ctx.live.set_stage(Stage::Uploading);
+    match storage::upload(ctx, dest, path).await {
+        Ok(moved) => out.moved = moved,
+        Err(e) => out.problem = Some(e),
+    }
+}
+
+/// For a bundle the type of its largest file counts, except that one program
+/// is enough to call for a scan.
+fn category(settings: &Settings, item: &Item, part: &Path) -> String {
+    if !part.is_dir() {
+        return item.category.clone();
+    }
+    let mut files = Vec::new();
+    let _ = bundle::walk(part, &mut files);
+    let of = |p: &PathBuf| settings.category_of(&p.to_string_lossy()).to_owned();
+    if let Some(risky) = files.iter().map(of).find(|c| c != Settings::OTHER && settings.scans(c)) {
+        return risky;
+    }
+    files.iter().max_by_key(|p| p.metadata().map_or(0, |m| m.len())).map_or_else(|| item.category.clone(), of)
 }
 
 fn finalize(part: &Path) -> Result<PathBuf> {
@@ -129,7 +336,7 @@ fn finalize(part: &Path) -> Result<PathBuf> {
 }
 
 struct Shared {
-    ctx: Ctx,
+    ctx: Arc<Ctx>,
     /// Where the first request ended up after redirects.
     url: Url,
     file: Arc<File>,
@@ -137,7 +344,7 @@ struct Shared {
     resumable: bool,
 }
 
-async fn run_http(ctx: Ctx, item: &Item) -> Result<PathBuf> {
+async fn run_http(ctx: &Arc<Ctx>, item: &Item) -> Result<PathBuf> {
     let resume = !item.segments.is_empty();
     let first = if resume {
         let mut table = SegmentTable::restore(&item.segments, true);
@@ -160,10 +367,13 @@ async fn run_http(ctx: Ctx, item: &Item) -> Result<PathBuf> {
         (i, resp, item.total, true, item.part_path())
     } else {
         let resp = ctx.retry(|| http::open_start(&ctx.client, &ctx.spec)).await?;
-        let meta = Meta::read(&resp, &ctx.spec.url);
+        let mut meta = Meta::read(&resp, &ctx.spec.url);
+        if let Some(name) = &ctx.name {
+            meta.name = name.clone();
+        }
         let part = (ctx.on_meta)(&meta)?;
         if meta.hls {
-            return hls::run(&ctx, item, Some((resp, part))).await;
+            return hls::run(ctx, item, Some((resp, part))).await;
         }
         let mut table = SegmentTable::new(meta.total.unwrap_or(u64::MAX), meta.resumable);
         let i = table.claim();
@@ -177,7 +387,7 @@ async fn run_http(ctx: Ctx, item: &Item) -> Result<PathBuf> {
 
     let file = Arc::new(file::open_part(&part, total, !resume)?);
     let workers = if resumable { ctx.connections.max(1) } else { 1 };
-    let shared = Arc::new(Shared { url: resp.url().clone(), ctx, file, total, resumable });
+    let shared = Arc::new(Shared { url: resp.url().clone(), ctx: ctx.clone(), file, total, resumable });
     shared.ctx.live.connections.store(workers, Relaxed);
 
     let mut set = JoinSet::new();

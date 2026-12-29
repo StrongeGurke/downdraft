@@ -1,6 +1,7 @@
 use crate::{
-    model::{Item, Queue, Settings},
-    secret, Result,
+    model::{self, Item, Queue, Settings},
+    secret::{self, Vault},
+    Result,
 };
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Write, path::PathBuf};
@@ -19,13 +20,21 @@ struct Document {
     settings: Settings,
     queues: Vec<Queue>,
     items: Vec<Record>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vault: Option<String>,
 }
+
+/// Vault entries for settings that contain credentials. They are part of
+/// [`Settings`] at run time but never written in plain text.
+const PROXY: &str = "settings.proxyUrl";
+const TOKEN: &str = "settings.browserToken";
 
 #[derive(Default)]
 pub struct State {
     pub settings: Settings,
     pub queues: Vec<Queue>,
     pub items: Vec<Item>,
+    pub vault: Vault,
 }
 
 /// Persists everything in one JSON file that is replaced atomically.
@@ -41,7 +50,14 @@ impl Store {
 
     pub fn load(&self) -> State {
         let Ok(text) = fs::read(&self.path) else { return State::default() };
-        let doc: Document = match serde_json::from_slice(&text) {
+        let parse = |text: &[u8]| {
+            let mut value: serde_json::Value = serde_json::from_slice(text)?;
+            if let Some(s) = value.get_mut("settings") {
+                model::migrate(s);
+            }
+            serde_json::from_value(value)
+        };
+        let doc: Document = match parse(&text) {
             Ok(doc) => doc,
             Err(_) => {
                 // Keep the damaged file so nothing is lost for good.
@@ -58,12 +74,27 @@ impl Store {
                 item
             })
             .collect();
-        State { settings: doc.settings, queues: doc.queues, items }
+        let mut settings = doc.settings;
+        let mut vault: Vault = doc.vault.as_deref().and_then(secret::open).unwrap_or_default();
+        if let Some(v) = vault.remove(PROXY) {
+            settings.proxy_url = v;
+        }
+        if let Some(v) = vault.remove(TOKEN) {
+            settings.browser_token = v;
+        }
+        State { settings, queues: doc.queues, items, vault }
     }
 
-    pub fn save(&self, state: State) -> Result<()> {
+    pub fn save(&self, mut state: State) -> Result<()> {
+        let mut vault = state.vault;
+        for (key, value) in [(PROXY, &mut state.settings.proxy_url), (TOKEN, &mut state.settings.browser_token)] {
+            if !value.is_empty() {
+                vault.insert(key.into(), std::mem::take(value));
+            }
+        }
+        let vault = if vault.is_empty() { None } else { secret::seal_value(&vault) };
         let items = state.items.into_iter().map(|item| Record { sealed: secret::seal(&item.secrets), item }).collect();
-        let doc = Document { settings: state.settings, queues: state.queues, items };
+        let doc = Document { settings: state.settings, queues: state.queues, items, vault };
         if let Some(dir) = self.path.parent() {
             fs::create_dir_all(dir)?;
         }
@@ -74,5 +105,47 @@ impl Store {
         drop(f);
         fs::rename(&tmp, &self.path)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Route;
+
+    #[cfg(windows)]
+    #[test]
+    fn credentials_never_reach_the_disk_in_plain_text() {
+        let d = tempfile::tempdir().unwrap();
+        let store = Store::new(d.path().join("state.json"));
+        let mut state = State::default();
+        state.settings.proxy_url = "socks5://me:hunter2@proxy.example".into();
+        state.settings.browser_token = "hunter2-token".into();
+        state.vault.insert("account:1".into(), "hunter2-key".into());
+        store.save(state).unwrap();
+        let text = fs::read_to_string(d.path().join("state.json")).unwrap();
+        assert!(text.contains("proxyUrl") && !text.contains("hunter2"));
+        let back = store.load();
+        assert_eq!(back.settings.proxy_url, "socks5://me:hunter2@proxy.example");
+        assert_eq!(back.settings.browser_token, "hunter2-token");
+        assert_eq!(back.vault["account:1"], "hunter2-key");
+    }
+
+    #[test]
+    fn upgrades_settings_of_the_first_version() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("state.json");
+        let old = r#"{"settings":{"downloadDir":"D:\\dl","useCategoryDirs":true,"theme":"light","language":"system",
+            "userAgent":"Mozilla/5.0 Downdraft/0.1.0","proxyMode":"manual","proxyUrl":"http://p:1","maxActive":7,
+            "categories":[{"id":"video","extensions":["mp4","iso"],"dir":"Filme"}]}}"#;
+        fs::write(&path, old).unwrap();
+        let s = Store::new(path).load().settings;
+        assert_eq!((s.use_category_dirs, s.theme.as_str(), s.language.as_str()), (false, "light", "en"));
+        assert_eq!((s.route, s.proxy_url.as_str(), s.max_active), (Route::Proxy, "http://p:1", 7));
+        assert!(s.user_agent.contains("Firefox") && !s.user_agent.contains("Downdraft"));
+        // Own folders and extensions win over new built-in types.
+        assert_eq!(s.category("video").unwrap().dir, PathBuf::from("Filme"));
+        assert_eq!((s.category_of("a.iso"), s.category_of("a.epub")), ("video", "ebook"));
+        assert!(s.scans("program") && !s.scans("video") && s.scans("other"));
     }
 }

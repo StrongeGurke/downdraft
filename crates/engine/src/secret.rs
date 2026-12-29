@@ -2,16 +2,24 @@
 
 use crate::model::Secrets;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use serde::{de::DeserializeOwned, Serialize};
+
+/// Keys, passwords and tokens that belong to settings, by name.
+pub type Vault = std::collections::BTreeMap<String, String>;
 
 pub fn seal(secrets: &Secrets) -> Option<String> {
     if secrets.is_empty() {
         return None;
     }
-    let plain = serde_json::to_vec(secrets).ok()?;
+    seal_value(secrets)
+}
+
+pub fn seal_value<T: Serialize>(value: &T) -> Option<String> {
+    let plain = serde_json::to_vec(value).ok()?;
     protect(&plain, true).map(|b| STANDARD.encode(b))
 }
 
-pub fn open(sealed: &str) -> Option<Secrets> {
+pub fn open<T: DeserializeOwned>(sealed: &str) -> Option<T> {
     let plain = protect(&STANDARD.decode(sealed).ok()?, false)?;
     serde_json::from_slice(&plain).ok()
 }
@@ -55,8 +63,8 @@ mod tests {
         let s = Secrets { password: "hunter2".into(), ..Default::default() };
         let sealed = seal(&s).unwrap();
         assert!(!sealed.contains("hunter2") && !sealed.contains(&STANDARD.encode("hunter2")));
-        assert_eq!(open(&sealed).unwrap().password, "hunter2");
+        assert_eq!(open::<Secrets>(&sealed).unwrap().password, "hunter2");
         assert!(seal(&Secrets::default()).is_none());
-        assert!(open("AAAA").is_none());
+        assert!(open::<Secrets>("AAAA").is_none());
     }
 }

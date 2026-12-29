@@ -1,17 +1,21 @@
 use crate::{
-    file, hls,
+    bundle, file, hls,
     http::{self, Meta, Spec},
-    job::{self, Ctx, Live},
+    job::{self, Ctx, Live, Outcome},
     limiter::Limiter,
     model::*,
+    net::{tor::Tor, RouteConfig, Router},
+    providers::{self, Remote},
     schedule,
+    secret::Vault,
     store::{State, Store},
-    Error, Result,
+    torrent, usenet, Error, Result,
 };
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{atomic::Ordering::Relaxed, Arc, Mutex, MutexGuard, Weak},
     time::{Duration, Instant},
 };
@@ -19,6 +23,12 @@ use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
 const TICK: Duration = Duration::from_millis(250);
+/// Pace while nothing is being downloaded.
+const IDLE_TICK: Duration = Duration::from_secs(2);
+/// Torrent and NZB files are far smaller than this.
+const MAX_SOURCE: usize = 64 << 20;
+/// Longer lists do not get progress per file.
+const MAX_FILE_PROGRESS: usize = 300;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -32,6 +42,17 @@ pub struct NewDownload {
     pub connections: Option<u32>,
     pub speed_limit: u64,
     pub checksum: Option<String>,
+    /// Contents of a torrent or NZB file in Base64, instead of an address.
+    pub source: Option<String>,
+    /// Indexes of the wanted files of a torrent or NZB.
+    pub select: Option<Vec<usize>>,
+    pub route: Option<Route>,
+    /// Account at a cloud provider that shall take care of it.
+    pub account: Option<String>,
+    pub keep: bool,
+    pub airlock: bool,
+    pub upload: Option<String>,
+    pub incognito: bool,
     #[serde(flatten)]
     pub secrets: Secrets,
 }
@@ -47,30 +68,53 @@ pub struct Probe {
     pub dir: PathBuf,
     /// An existing entry for the same address.
     pub duplicate: Option<Id>,
+    /// Contents of a torrent or NZB, and the file itself for adding it.
+    pub files: Vec<FileEntry>,
+    pub source: Option<String>,
 }
+
+type Source = (SourceKind, Vec<u8>);
+/// When the list was requested and what is on it.
+type Hosts = (Instant, Arc<Vec<String>>);
 
 struct Running {
     live: Arc<Live>,
     cancel: CancellationToken,
     /// Status to fall back to when the job is cancelled.
     on_cancel: Status,
-    last: (Instant, u64),
+    /// Time, bytes received and bytes sent at the last measurement.
+    last: (Instant, u64, u64),
     speed: f64,
+    upload_speed: f64,
 }
 
-struct Inner {
+pub(crate) struct Inner {
     items: Vec<Item>,
     queues: Vec<Queue>,
-    settings: Settings,
+    pub settings: Settings,
     running: HashMap<Id, Running>,
     in_window: HashMap<String, bool>,
-    client: reqwest::Client,
-    dirty: bool,
+    pub client: reqwest::Client,
+    pub vault: Vault,
+    pub dirty: bool,
 }
 
 impl Inner {
     fn item(&mut self, id: Id) -> Option<&mut Item> {
         self.items.iter_mut().find(|i| i.id == id)
+    }
+
+    /// Names of running downloads whose partial file may not exist yet.
+    fn taken(&self, except: Id) -> Vec<PathBuf> {
+        self.items.iter().filter(|x| x.id != except && !x.auto_name && x.status == Status::Active).map(Item::path).collect()
+    }
+
+    /// Drops finished downloads from the list, never their files.
+    fn forget(&mut self, which: impl Fn(&Item) -> bool) -> Vec<Id> {
+        let gone: Vec<Id> = self.items.iter().filter(|x| x.status == Status::Completed && which(x)).map(|x| x.id).collect();
+        self.items.retain(|x| !gone.contains(&x.id));
+        self.dirty |= !gone.is_empty();
+        gone
     }
 }
 
@@ -82,17 +126,28 @@ pub struct Engine {
     events: broadcast::Sender<Event>,
     limiter: Arc<Limiter>,
     store: Store,
+    pub(crate) net: Arc<Router>,
+    /// Folder for everything besides the state file.
+    pub(crate) data: PathBuf,
+    /// Supported file hosts per account and when they were asked for.
+    pub(crate) hosts: Mutex<HashMap<String, Hosts>>,
+    /// Stands in for all providers in tests.
+    #[cfg(test)]
+    pub(crate) provider_base: Mutex<Option<String>>,
     saving: tokio::sync::Mutex<()>,
     /// Signalled whenever a job has ended and its files are closed.
     idle: tokio::sync::Notify,
+    /// Signalled when there is something to do after a quiet time.
+    wake: tokio::sync::Notify,
 }
 
 impl Engine {
     /// Loads the saved state and starts working. Must be called inside a
     /// Tokio runtime.
     pub fn start(state_file: PathBuf, default_dir: PathBuf) -> Result<Arc<Self>> {
+        let data = state_file.parent().map(PathBuf::from).unwrap_or_default();
         let store = Store::new(state_file);
-        let State { mut settings, mut queues, mut items } = store.load();
+        let State { mut settings, mut queues, mut items, vault } = store.load();
         if settings.download_dir.as_os_str().is_empty() {
             settings.download_dir = default_dir;
         }
@@ -103,7 +158,8 @@ impl Engine {
             i.status = Status::Queued;
         }
         // A broken proxy setting must not keep the app from starting.
-        let client = http::build_client(&settings).or_else(|_| http::build_client(&Settings::default()))?;
+        let client = http::build_client(&settings, None)?;
+        let net = Router::new(RouteConfig::from(&settings), Tor::new(data.join("components").join("tor")));
         let engine = Arc::new_cyclic(|me| Self {
             me: me.clone(),
             runtime: tokio::runtime::Handle::current(),
@@ -115,12 +171,19 @@ impl Engine {
                 running: HashMap::new(),
                 in_window: HashMap::new(),
                 client,
+                vault,
                 dirty: true,
             }),
             events: broadcast::channel(4096).0,
             store,
+            net,
+            data,
+            hosts: Mutex::default(),
+            #[cfg(test)]
+            provider_base: Mutex::default(),
             saving: tokio::sync::Mutex::new(()),
             idle: tokio::sync::Notify::new(),
+            wake: tokio::sync::Notify::new(),
         });
         engine.check_schedules();
         engine.pump();
@@ -128,11 +191,11 @@ impl Engine {
         Ok(engine)
     }
 
-    fn lock(&self) -> MutexGuard<'_, Inner> {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn emit(&self, e: Event) {
+    pub(crate) fn emit(&self, e: Event) {
         let _ = self.events.send(e);
     }
 
@@ -162,54 +225,209 @@ impl Engine {
 
     // ---- adding -----------------------------------------------------------
 
-    /// Asks the server what is behind an address without downloading it.
+    /// Finds out what is behind an address or in a torrent or NZB file without
+    /// downloading it.
     pub async fn probe(&self, new: &NewDownload) -> Result<Probe> {
-        let item = make_item(new.clone(), 0)?;
-        let (client, spec) = {
-            let i = self.lock();
-            (i.client.clone(), Spec::new(&item, &i.settings)?)
-        };
-        let resp = http::open_start(&client, &spec).await?;
+        let settings = self.settings();
+        let (item, source) = make_item(new.clone(), 0, &settings)?;
+        if let Some((_, bytes)) = source {
+            return Ok(self.probe_files(&item, Some(bytes)));
+        }
+        let route = settings.route_for(&item);
+        if item.url.starts_with("magnet:") {
+            if item.kind == Kind::Remote {
+                // Nobody but the provider needs to look for it.
+                return Ok(self.probe_files(&item, None));
+            }
+            let find = torrent::resolve_magnet(self.net.clone(), route, &settings.torrent, &item.url);
+            let found = tokio::time::timeout(Duration::from_secs(90), find).await;
+            let bytes = found.map_err(|_| Error::Network("nobody who has this torrent could be reached".into()))??;
+            let new = NewDownload { source: Some(STANDARD.encode(&bytes)), url: String::new(), ..new.clone() };
+            return Ok(self.probe_files(&make_item(new, 0, &settings)?.0, Some(bytes)));
+        }
+        let client = self.client_for(route, "probe").await?;
+        let spec = Spec::new(&item, &settings)?;
+        let mut resp = http::open_start(&client, &spec).await?;
         let meta = Meta::read(&resp, &spec.url);
-        drop(resp);
-        let i = self.lock();
         let name = if meta.hls { hls::output_name(&meta.name) } else { meta.name };
-        let category = i.settings.category_of(&name).to_owned();
+        // A link to a torrent or NZB stands for its contents.
+        let lower = name.to_ascii_lowercase();
+        if (lower.ends_with(".torrent") || lower.ends_with(".nzb")) && settings.consented() {
+            let mut bytes = Vec::new();
+            while let Some(chunk) = resp.chunk().await? {
+                bytes.extend_from_slice(&chunk);
+                if bytes.len() > MAX_SOURCE {
+                    return Err(Error::Invalid("this is not a valid torrent or NZB file"));
+                }
+            }
+            let new = NewDownload { source: Some(STANDARD.encode(&bytes)), url: String::new(), ..new.clone() };
+            if let Ok((item, _)) = make_item(new, 0, &settings) {
+                return Ok(self.probe_files(&item, Some(bytes)));
+            }
+        }
+        drop(resp);
+        let category = settings.category_of(&name).to_owned();
         Ok(Probe {
             total: meta.total.filter(|_| !meta.hls),
             resumable: meta.resumable || meta.hls,
             kind: if meta.hls { Kind::Hls } else { Kind::Http },
-            dir: i.settings.dir_for(&category),
+            dir: settings.dir_for(&category),
             category,
             file_name: name,
-            duplicate: i.items.iter().find(|x| x.url == item.url).map(|x| x.id),
+            duplicate: self.find_duplicate(&item.url),
+            files: Vec::new(),
+            source: None,
         })
+    }
+
+    fn probe_files(&self, item: &Item, source: Option<Vec<u8>>) -> Probe {
+        let settings = self.settings();
+        let category = bundle_category(&settings, &item.files, &item.file_name);
+        Probe {
+            file_name: item.file_name.clone(),
+            total: Some(item.files.iter().map(|f| f.size).sum()).filter(|&t| t > 0),
+            resumable: true,
+            kind: item.kind,
+            dir: settings.dir_for(&category),
+            category,
+            duplicate: self.find_duplicate(&item.url),
+            files: item.files.clone(),
+            source: source.map(|s| STANDARD.encode(s)),
+        }
+    }
+
+    fn find_duplicate(&self, url: &str) -> Option<Id> {
+        let hash = |u: &str| if u.starts_with("magnet:") { torrent::info_hash(u).ok() } else { None };
+        let wanted = hash(url);
+        self.lock().items.iter().find(|x| x.url == url || (wanted.is_some() && hash(&x.url) == wanted)).map(|x| x.id)
     }
 
     /// Adds downloads in one go; invalid entries are rejected as a whole.
     pub fn add(&self, new: Vec<NewDownload>, start: bool) -> Result<Vec<Id>> {
-        let mut i = self.lock();
+        let i = self.lock();
         let first = i.items.iter().map(|x| x.id).max().unwrap_or(0) + 1;
         let mut made = Vec::with_capacity(new.len());
         for (id, n) in (first..).zip(new) {
-            let mut item = make_item(n, id)?;
+            let queue = n.queue.clone();
+            let (mut item, source) = make_item(n, id, &i.settings)?;
+            item.category = bundle_category(&i.settings, &item.files, &item.file_name);
+            let rule = i.settings.category(&item.category);
+            item.queue = queue.or(rule.and_then(|c| c.queue.clone())).unwrap_or_else(|| MAIN_QUEUE.into());
             if !i.queues.iter().any(|q| q.id == item.queue) {
                 item.queue = MAIN_QUEUE.into();
             }
-            item.category = i.settings.category_of(&item.file_name).to_owned();
             if item.auto_dir {
                 item.dir = i.settings.dir_for(&item.category);
             }
             item.status = if start { Status::Queued } else { Status::Paused };
+            if let Some((kind, bytes)) = source {
+                std::fs::create_dir_all(self.sources())?;
+                std::fs::write(
+                    self.sources().join(format!("{id}.{}", if kind == SourceKind::Torrent { "torrent" } else { "nzb" })),
+                    bytes,
+                )?;
+            }
             made.push(item);
         }
+        Ok(self.insert(i, made))
+    }
+
+    fn insert(&self, mut i: MutexGuard<'_, Inner>, made: Vec<Item>) -> Vec<Id> {
         let ids = made.iter().map(|x| x.id).collect();
         made.iter().for_each(|x| self.emit_item(x));
         i.items.extend(made);
         i.dirty = true;
         drop(i);
         self.pump();
-        Ok(ids)
+        ids
+    }
+
+    /// Adds the files of a finished cloud download as ordinary downloads that
+    /// inherit the choices made for `like`.
+    pub(crate) fn fetch_remote(&self, like: &Item, account: &str, remote: &Remote) -> Result<Vec<Id>> {
+        let entries = remote.entries();
+        if entries.is_empty() {
+            return Err(Error::Invalid("the download contains no files"));
+        }
+        let i = self.lock();
+        let provider = i.settings.accounts.iter().find(|a| a.id == account).map(|a| a.provider.clone()).ok_or(Error::NotFound)?;
+        let first = i.items.iter().map(|x| x.id).max().unwrap_or(0) + 1;
+        // Several files stay together in one folder.
+        let top = |p: &str| p.split_once('/').map(|(t, _)| t.to_owned());
+        let common = top(&entries[0].path).filter(|t| entries.iter().all(|e| top(&e.path).as_ref() == Some(t)));
+        let folder = match common {
+            _ if entries.len() == 1 => None,
+            Some(_) => Some(String::new()),
+            None => Some(file::sanitize(if remote.name.is_empty() { &like.file_name } else { &remote.name })),
+        };
+        let mut made = Vec::with_capacity(entries.len());
+        for ((id, entry), file) in (first..).zip(entries).zip(&remote.files) {
+            let (path, name) = entry.path.rsplit_once('/').map_or(("", entry.path.as_str()), |(d, n)| (d, n));
+            let named = !file.path.is_empty();
+            let name = if named { name.to_owned() } else { file::sanitize(&remote.name) };
+            let category = i.settings.category_of(&name).to_owned();
+            let base = if like.auto_dir { i.settings.dir_for(&category) } else { like.dir.clone() };
+            let dir = match &folder {
+                Some(f) => base.join(f).join(path),
+                None => base,
+            };
+            made.push(Item {
+                id,
+                url: format!(
+                    "cloud://{provider}/{}",
+                    percent_encoding::utf8_percent_encode(&name, percent_encoding::NON_ALPHANUMERIC)
+                ),
+                origin: Some(Origin { account: account.into(), reference: file.reference.clone() }),
+                file_name: name,
+                auto_name: !named,
+                dir,
+                auto_dir: false,
+                category,
+                total: Some(entry.size).filter(|&s| s > 0),
+                queue: like.queue.clone(),
+                connections: like.connections,
+                speed_limit: like.speed_limit,
+                route: like.route,
+                upload: like.upload.clone(),
+                incognito: like.incognito,
+                added_at: now_ms(),
+                ..Item::default()
+            });
+        }
+        Ok(self.insert(i, made))
+    }
+
+    /// Copies finished downloads to a cloud storage.
+    pub fn send_to(&self, ids: &[Id], destination: &str) -> Result<()> {
+        let mut i = self.lock();
+        if !i.settings.destinations.iter().any(|d| d.id == destination) {
+            return Err(Error::NotFound);
+        }
+        for item in i.items.iter_mut().filter(|x| ids.contains(&x.id)) {
+            if item.status == Status::Completed && !item.moved && item.path().exists() {
+                item.upload = Some(destination.into());
+                item.status = Status::Queued;
+                item.forced = true;
+                self.emit_item(item);
+            }
+        }
+        i.dirty = true;
+        drop(i);
+        self.pump();
+        Ok(())
+    }
+
+    pub(crate) fn sources(&self) -> PathBuf {
+        self.data.join("sources")
+    }
+
+    pub(crate) fn update_item(&self, id: Id, change: impl FnOnce(&mut Item)) {
+        let mut i = self.lock();
+        if let Some(item) = i.item(id) {
+            change(item);
+            self.emit_item(item);
+            i.dirty = true;
+        }
     }
 
     // ---- control ----------------------------------------------------------
@@ -265,13 +483,21 @@ impl Engine {
         let mut i = self.lock();
         for &id in ids {
             if let Some(item) = i.item(id) {
-                let _ = std::fs::remove_file(item.part_path());
+                discard(&item.part_path());
+                let _ = std::fs::remove_file(self.sources().join(format!("{id}.done")));
                 item.reset();
                 item.status = Status::Paused;
             }
         }
         drop(i);
         self.resume(ids);
+    }
+
+    /// Files that describe a download are of no use once it is over.
+    fn drop_sources(&self, id: Id) {
+        for ext in ["torrent", "nzb", "done"] {
+            let _ = std::fs::remove_file(self.sources().join(format!("{id}.{ext}")));
+        }
     }
 
     /// Removes entries. Partial files always go, finished files only on request
@@ -285,12 +511,18 @@ impl Engine {
             i.dirty = true;
             gone
         };
-        gone.iter().for_each(|x| self.emit(Event::Removed(x.id)));
+        for x in &gone {
+            self.drop_sources(x.id);
+            self.emit(Event::Removed(x.id));
+        }
         tokio::task::spawn_blocking(move || {
             for item in gone {
-                if item.status != Status::Completed {
-                    let _ = std::fs::remove_file(item.part_path());
-                } else if delete_files && item.path().is_file() {
+                if item.status != Status::Completed && item.completed_at.is_none() {
+                    // An empty name would stand for the folder itself.
+                    if !item.file_name.is_empty() && !item.auto_name {
+                        discard(&item.part_path());
+                    }
+                } else if delete_files && !item.moved && !item.file_name.is_empty() && item.path().exists() {
                     trash::delete(item.path()).map_err(std::io::Error::other)?;
                 }
             }
@@ -322,12 +554,23 @@ impl Engine {
             return Err(Error::Invalid("pause the download first"));
         }
         let item = i.item(id).ok_or(Error::NotFound)?;
+        if !matches!(item.kind, Kind::Http | Kind::Hls) || item.origin.is_some() {
+            return Err(Error::Invalid("this download has no address that could be replaced"));
+        }
         take_userinfo(&mut parsed, &mut item.secrets);
         item.url = parsed.into();
         // Validators differ between mirrors; the size is still checked.
         item.etag = None;
         item.last_modified = None;
         self.emit_item(item);
+        i.dirty = true;
+        Ok(())
+    }
+
+    /// Password for archives or protected links, for the next attempt.
+    pub fn set_password(&self, id: Id, password: &str) -> Result<()> {
+        let mut i = self.lock();
+        i.item(id).ok_or(Error::NotFound)?.secrets.password = password.into();
         i.dirty = true;
         Ok(())
     }
@@ -425,9 +668,21 @@ impl Engine {
         if !s.download_dir.is_absolute() {
             return Err(Error::Invalid("the download folder must be an absolute path"));
         }
-        let client = http::build_client(&s)?;
+        let client = http::build_client(&s, None)?;
         let mut i = self.lock();
-        if (s.proxy_mode, &s.proxy_url) != (i.settings.proxy_mode, &i.settings.proxy_url) {
+        // Accepting the terms is a step of its own.
+        s.consent = i.settings.consent.clone();
+        s.version = i.settings.version;
+        // Keys of accounts and servers that no longer exist have to go.
+        let known = |key: &str| match key.split(':').collect::<Vec<_>>()[..] {
+            ["account", id] => s.accounts.iter().any(|a| a.id == id),
+            ["news", id] => s.usenet.servers.iter().any(|a| a.id == id),
+            ["storage", id, _] => s.destinations.iter().any(|a| a.id == id),
+            _ => true,
+        };
+        i.vault.retain(|k, _| known(k));
+        self.net.configure(RouteConfig::from(&s));
+        if s.use_system_proxy != i.settings.use_system_proxy || s.privacy.https_only != i.settings.privacy.https_only {
             i.client = client;
         }
         self.limiter.set_rate(s.effective_limit());
@@ -439,45 +694,62 @@ impl Engine {
         Ok(())
     }
 
+    /// Records that the user has accepted the terms for torrents and Usenet.
+    pub fn accept_terms(&self) {
+        let mut i = self.lock();
+        i.settings.consent = Consent { version: CONSENT_VERSION, at: now_ms() };
+        i.dirty = true;
+        let s = i.settings.clone();
+        drop(i);
+        self.emit(Event::Settings(Box::new(s)));
+    }
+
     // ---- scheduling -------------------------------------------------------
 
     /// Starts waiting downloads as long as there are free slots.
     fn pump(&self) {
         let mut i = self.lock();
-        while i.running.len() < i.settings.max_active {
+        loop {
+            // Jobs at a provider cost nothing here and take no slot.
             let mut busy: HashMap<&str, usize> = HashMap::new();
-            for x in i.items.iter().filter(|x| i.running.contains_key(&x.id)) {
+            for x in i.items.iter().filter(|x| x.kind != Kind::Remote && i.running.contains_key(&x.id)) {
                 *busy.entry(&x.queue).or_default() += 1;
             }
+            let free = busy.values().sum::<usize>() < i.settings.max_active;
             let allowed = |x: &Item| {
-                x.forced
-                    || i.queues
-                        .iter()
-                        .any(|q| q.id == x.queue && q.running && busy.get(q.id.as_str()).copied().unwrap_or(0) < q.max_active)
+                let queue = || i.queues.iter().find(|q| q.id == x.queue && q.running);
+                if x.kind == Kind::Remote {
+                    return i.settings.max_active > 0 && (x.forced || queue().is_some());
+                }
+                free && (x.forced || queue().is_some_and(|q| busy.get(q.id.as_str()).copied().unwrap_or(0) < q.max_active))
             };
             let waiting = |x: &&Item| x.status == Status::Queued && !i.running.contains_key(&x.id);
             let next = i
                 .items
                 .iter()
-                .filter(waiting)
-                .filter(|x| allowed(x))
-                .max_by_key(|x| (x.forced, std::cmp::Reverse(i.items.iter().position(|y| y.id == x.id))));
-            let Some(id) = next.map(|x| x.id) else { return };
+                .enumerate()
+                .filter(|(_, x)| waiting(x) && allowed(x))
+                .max_by_key(|(n, x)| (x.forced, std::cmp::Reverse(*n)));
+            let Some(id) = next.map(|(_, x)| x.id) else { return };
             self.launch(&mut i, id);
         }
     }
 
     fn launch(&self, i: &mut Inner, id: Id) {
-        let settings = i.settings.clone();
+        let settings = Arc::new(i.settings.clone());
         let client = i.client.clone();
         let Some(item) = i.item(id) else { return };
-        let started = item.hls_done > 0 || (!item.segments.is_empty() && item.resumable == Some(true));
-        if !(started && item.part_path().is_file()) {
-            // Without usable data a leftover partial file only blocks the name.
-            if started {
-                let _ = std::fs::remove_file(item.part_path());
+        // Torrents, Usenet and cloud jobs keep track of their state themselves,
+        // and finished downloads only wait for their copy.
+        if matches!(item.kind, Kind::Http | Kind::Hls) && item.completed_at.is_none() {
+            let started = item.hls_done > 0 || (!item.segments.is_empty() && item.resumable == Some(true));
+            if !(started && item.part_path().is_file()) {
+                // Without usable data a leftover partial file only blocks the name.
+                if started {
+                    discard(&item.part_path());
+                }
+                item.reset();
             }
-            item.reset();
         }
         item.status = Status::Active;
         item.error = None;
@@ -485,11 +757,15 @@ impl Engine {
         self.emit_item(item);
         i.dirty = true;
 
-        let spec = match Spec::new(&snapshot, &settings) {
-            Ok(s) => s,
-            Err(e) => return self.settle(i, id, Err(e)),
+        let route = settings.route_for(&snapshot);
+        let rule = settings.category(&snapshot.category);
+        let limit = match snapshot.speed_limit {
+            0 => rule.map_or(0, |c| c.speed_limit),
+            own => own,
         };
-        let live = Arc::new(Live::new(snapshot.speed_limit));
+        let connections = snapshot.connections.or(rule.and_then(|c| c.connections)).unwrap_or(settings.connections);
+        let live = Arc::new(Live::new(limit));
+        live.share.store(settings.effective_limit() / (i.running.len() as u64 + 1), Relaxed);
         let cancel = CancellationToken::new();
         i.running.insert(
             id,
@@ -497,22 +773,31 @@ impl Engine {
                 live: live.clone(),
                 cancel: cancel.clone(),
                 on_cancel: Status::Paused,
-                last: (Instant::now(), 0),
+                last: (Instant::now(), 0, 0),
                 speed: 0.0,
+                upload_speed: 0.0,
             },
         );
         let meta_engine = self.me.clone();
         let ctx = Ctx {
             client,
-            spec,
+            spec: Spec::none(),
+            name: None,
             global: self.limiter.clone(),
             live,
             cancel,
-            connections: snapshot.connections.unwrap_or(settings.connections),
+            connections: connections.clamp(1, MAX_CONNECTIONS),
             retries: settings.retries,
-            on_meta: Box::new(move |m| meta_engine.upgrade().ok_or(Error::Cancelled)?.apply_meta(id, m)),
+            on_meta: Box::new(move |m| meta_engine.upgrade().ok_or(Error::Cancelled)?.apply_meta(id, route, m)),
+            settings,
+            net: self.net.clone(),
+            route,
+            sources: self.sources(),
+            components: self.components_dir(),
+            engine: self.me.clone(),
         };
         let engine = self.me.clone();
+        self.wake.notify_one();
         self.runtime.spawn(async move {
             // The extra task turns a panic into a failed download.
             let result = tokio::spawn(job::run(ctx, snapshot)).await.unwrap_or_else(|e| Err(std::io::Error::other(e).into()));
@@ -525,12 +810,11 @@ impl Engine {
     }
 
     /// Stores what the first response revealed and fixes the final file name.
-    fn apply_meta(&self, id: Id, m: &Meta) -> Result<PathBuf> {
+    fn apply_meta(&self, id: Id, route: Route, m: &Meta) -> Result<PathBuf> {
         let mut i = self.lock();
         let settings = i.settings.clone();
-        // Names of running downloads whose partial file may not exist yet.
-        let taken: Vec<PathBuf> =
-            i.items.iter().filter(|x| x.id != id && !x.auto_name && x.status == Status::Active).map(Item::path).collect();
+        let taken = i.taken(id);
+        let limiter = i.running.get(&id).map(|r| r.live.clone());
         let item = i.item(id).ok_or(Error::Cancelled)?;
         let mut name = if item.auto_name { m.name.clone() } else { item.file_name.clone() };
         if m.hls {
@@ -540,6 +824,17 @@ impl Engine {
         item.category = settings.category_of(&name).to_owned();
         if item.auto_dir {
             item.dir = settings.dir_for(&item.category);
+        }
+        if settings.route_for(item) != route {
+            // Only now it is clear that rules for this type demand another
+            // route. Nothing has been written yet, so start over there.
+            item.file_name = name;
+            item.auto_name = false;
+            i.running.get_mut(&id).ok_or(Error::Cancelled)?.on_cancel = Status::Queued;
+            return Err(Error::Cancelled);
+        }
+        if let (0, Some(live), Some(rule)) = (item.speed_limit, limiter, settings.category(&item.category)) {
+            live.limiter.set_rate(rule.speed_limit);
         }
         std::fs::create_dir_all(&item.dir)?;
         item.file_name = file::unique_name(&item.dir, &name, |p| taken.iter().any(|t| t == p));
@@ -555,8 +850,38 @@ impl Engine {
         Ok(part)
     }
 
+    /// Same for torrents and Usenet: stores the contents and returns the
+    /// folder to work in together with the files and their selection.
+    pub(crate) fn apply_bundle(&self, id: Id, name: &str, files: Vec<FileEntry>) -> Result<(PathBuf, Vec<FileEntry>)> {
+        let mut i = self.lock();
+        let settings = i.settings.clone();
+        let taken = i.taken(id);
+        let item = i.item(id).ok_or(Error::Cancelled)?;
+        if item.files.len() != files.len() || item.files.iter().zip(&files).any(|(a, b)| a.path != b.path) {
+            item.files = files;
+        }
+        if item.category.is_empty() || item.auto_name {
+            item.category = bundle_category(&settings, &item.files, name);
+        }
+        if item.auto_dir {
+            item.dir = settings.dir_for(&item.category);
+        }
+        std::fs::create_dir_all(&item.dir)?;
+        if item.auto_name {
+            item.file_name = file::unique_name(&item.dir, &file::sanitize(name), |p| taken.iter().any(|t| t == p));
+        }
+        item.auto_name = false;
+        item.auto_dir = false;
+        item.total = Some(item.files.iter().filter(|f| f.selected).map(|f| f.size).sum());
+        item.resumable = Some(true);
+        let result = (item.part_path(), item.files.clone());
+        self.emit_item(item);
+        i.dirty = true;
+        Ok(result)
+    }
+
     /// Records the outcome of a job.
-    fn settle(&self, i: &mut Inner, id: Id, result: Result<PathBuf>) {
+    fn settle(&self, i: &mut Inner, id: Id, result: Result<Outcome>) {
         let running = i.running.remove(&id);
         let on_cancel = running.as_ref().map_or(Status::Paused, |r| r.on_cancel);
         i.dirty = true;
@@ -564,18 +889,35 @@ impl Engine {
         if let Some(r) = &running {
             store_progress(item, &r.live);
         }
+        item.stage = Stage::Transfer;
+        let failure = |e: &Error| Failure { code: e.code().into(), message: e.to_string() };
         match result {
-            Ok(path) => {
-                item.file_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                item.downloaded = path.metadata().map_or(item.downloaded, |m| m.len());
-                item.total = Some(item.downloaded);
+            Ok(out) => {
+                if let Some(path) = &out.path {
+                    if let (Some(dir), Some(name)) = (path.parent(), path.file_name()) {
+                        item.dir = dir.to_owned();
+                        item.file_name = name.to_string_lossy().into_owned();
+                    }
+                    if !out.moved {
+                        item.downloaded = bundle::size(path);
+                        item.total = Some(item.downloaded);
+                    }
+                } else {
+                    item.downloaded = item.total.unwrap_or(item.downloaded);
+                }
                 item.segments.clear();
-                item.completed_at = Some(now_ms());
+                item.scan = out.scan;
+                item.moved = out.moved;
+                // The file is there, even if its copy did not work out.
+                item.error = out.problem.as_ref().filter(|e| !matches!(e, Error::Cancelled)).map(failure);
+                item.completed_at.get_or_insert_with(now_ms);
                 item.status = Status::Completed;
+                self.drop_sources(id);
             }
+            Err(Error::Cancelled) if item.completed_at.is_some() => item.status = Status::Completed,
             Err(Error::Cancelled) => item.status = on_cancel,
             Err(e) => {
-                item.error = Some(Failure { code: e.code().into(), message: e.to_string() });
+                item.error = Some(failure(&e));
                 item.status = Status::Failed;
             }
         }
@@ -584,6 +926,16 @@ impl Engine {
         }
         let (status, queue) = (item.status, item.queue.clone());
         self.emit_item(item);
+        // A cloud job has been replaced by its files. Private downloads leave
+        // no trace either.
+        let replaced = item.kind == Kind::Remote && !item.keep;
+        if status == Status::Completed && (item.incognito || replaced) {
+            i.items.retain(|x| x.id != id);
+            self.emit(Event::Removed(id));
+            if replaced {
+                return;
+            }
+        }
         if matches!(status, Status::Completed | Status::Failed) {
             self.emit(Event::Finished { id, ok: status == Status::Completed });
             let pending = i.items.iter().any(|x| x.queue == queue && matches!(x.status, Status::Queued | Status::Active));
@@ -614,19 +966,46 @@ impl Engine {
     }
 
     async fn tick_loop(engine: Weak<Self>) {
-        let mut timer = tokio::time::interval(TICK);
-        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        for n in 0u64.. {
-            timer.tick().await;
+        let (mut last_check, mut last_save, mut last_clean) = (Instant::now(), Instant::now(), None::<Instant>);
+        loop {
             let Some(e) = engine.upgrade() else { return };
-            e.report_progress();
-            if n % 4 == 0 {
-                e.check_schedules();
+            let idle = e.lock().running.is_empty();
+            let me = Arc::downgrade(&e);
+            if idle {
+                // Hardly any work while the app only waits in the background.
+                let _ = tokio::time::timeout(IDLE_TICK, e.wake.notified()).await;
             }
-            if n % 8 == 7 {
+            drop(e);
+            if !idle {
+                tokio::time::sleep(TICK).await;
+            }
+            let Some(e) = me.upgrade() else { return };
+            e.report_progress();
+            if last_check.elapsed() >= Duration::from_secs(1) {
+                e.check_schedules();
+                last_check = Instant::now();
+            }
+            if last_save.elapsed() >= Duration::from_secs(2) {
                 let _ = e.save(false).await;
+                last_save = Instant::now();
+            }
+            if last_clean.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
+                e.forget_old();
+                e.net.tor.stop_if_idle().await;
+                last_clean = Some(Instant::now());
             }
         }
+    }
+
+    /// Removes finished downloads from the list once they are old enough.
+    fn forget_old(&self) {
+        let mut i = self.lock();
+        let days = i.settings.privacy.history_days;
+        if days == 0 {
+            return;
+        }
+        let limit = now_ms() - i64::from(days) * 86_400_000;
+        i.forget(|x| x.completed_at.is_some_and(|t| t < limit)).into_iter().for_each(|id| self.emit(Event::Removed(id)));
     }
 
     fn report_progress(&self) {
@@ -636,24 +1015,44 @@ impl Engine {
             return;
         }
         let mut out = Vec::with_capacity(i.running.len());
+        // Transfers that limit themselves get an equal share of the limit.
+        let local = i.items.iter().filter(|x| x.kind != Kind::Remote && i.running.contains_key(&x.id)).count().max(1) as u64;
+        let share = match i.settings.effective_limit() {
+            0 => 0,
+            limit => (limit / local).max(1),
+        };
         for (id, r) in &mut i.running {
             let Some(item) = i.items.iter_mut().find(|x| x.id == *id) else { continue };
+            r.live.share.store(share, Relaxed);
             store_progress(item, &r.live);
-            let (now, bytes) = (Instant::now(), r.live.received.load(Relaxed));
+            let (now, bytes, sent) = (Instant::now(), r.live.received.load(Relaxed), r.live.uploaded.load(Relaxed));
             let secs = now.duration_since(r.last.0).as_secs_f64().max(0.001);
-            let current = (bytes - r.last.1) as f64 / secs;
             // Exponential average with a time constant of about one second.
-            r.speed += (current - r.speed) * (1.0 - (-secs).exp());
-            r.last = (now, bytes);
-            let hls = item.kind == Kind::Hls;
-            let total = if hls { Some(r.live.estimate.load(Relaxed)).filter(|&t| t > 0) } else { item.total };
+            let smooth = 1.0 - (-secs).exp();
+            r.speed += (bytes.saturating_sub(r.last.1) as f64 / secs - r.speed) * smooth;
+            r.upload_speed += (sent.saturating_sub(r.last.2) as f64 / secs - r.upload_speed) * smooth;
+            r.last = (now, bytes, sent);
+            let total = if item.kind == Kind::Hls { Some(r.live.estimate.load(Relaxed)).filter(|&t| t > 0) } else { item.total };
+            let (stage, mut percent) = r.live.stage();
+            if stage == Stage::Connecting {
+                percent = Some(self.net.tor.progress()).filter(|&p| p > 0);
+            }
             out.push(Progress {
                 id: *id,
                 downloaded: item.downloaded,
                 total,
-                speed: r.speed as u64,
+                speed: if item.kind == Kind::Remote { r.live.remote_speed.load(Relaxed) } else { r.speed as u64 },
                 connections: r.live.connections.load(Relaxed),
                 segments: item.segments.clone(),
+                stage,
+                upload_speed: r.upload_speed as u64,
+                uploaded: item.uploaded,
+                percent,
+                files: if item.files.len() <= MAX_FILE_PROGRESS {
+                    item.files.iter().map(|f| f.done).collect()
+                } else {
+                    Vec::new()
+                },
             });
         }
         i.dirty = true;
@@ -667,7 +1066,7 @@ impl Engine {
             if !std::mem::take(&mut i.dirty) && !force {
                 return Ok(());
             }
-            State { settings: i.settings.clone(), queues: i.queues.clone(), items: i.items.clone() }
+            State { settings: i.settings.clone(), queues: i.queues.clone(), items: i.items.clone(), vault: i.vault.clone() }
         };
         let store = self.store.clone();
         let res = tokio::task::spawn_blocking(move || store.save(state)).await.map_err(std::io::Error::other)?;
@@ -696,25 +1095,49 @@ impl Engine {
         {
             let mut i = self.lock();
             i.settings.max_active = limit;
+            if i.settings.privacy.clear_on_exit {
+                i.forget(|_| true);
+            }
         }
+        self.net.tor.stop().await;
         self.save(true).await
     }
 }
 
 fn store_progress(item: &mut Item, live: &Live) {
-    if item.kind == Kind::Hls {
-        item.hls_done = live.hls_done.load(Relaxed);
-        item.downloaded = live.written.load(Relaxed);
+    if item.kind == Kind::Http {
+        let table = live.table.lock().unwrap();
+        let segments = table.snapshot();
+        // Empty until the server has answered.
+        if !segments.is_empty() {
+            item.downloaded = table.downloaded();
+            // An unknown length cannot be resumed, so there is nothing to keep.
+            item.segments = if item.total.is_some() { segments } else { Vec::new() };
+        }
         return;
     }
-    let table = live.table.lock().unwrap();
-    let segments = table.snapshot();
-    // Empty until the server has answered.
-    if !segments.is_empty() {
-        item.downloaded = table.downloaded();
-        // An unknown length cannot be resumed, so there is nothing to keep.
-        item.segments = if item.total.is_some() { segments } else { Vec::new() };
+    if item.completed_at.is_some() {
+        return;
     }
+    item.downloaded = live.written.load(Relaxed);
+    if item.kind == Kind::Hls {
+        item.hls_done = live.hls_done.load(Relaxed);
+    }
+    item.uploaded = live.uploaded.load(Relaxed);
+    for (f, done) in item.files.iter_mut().zip(live.files.lock().unwrap().iter()) {
+        f.done = *done;
+    }
+}
+
+/// Deletes a partial download, which is a folder for torrents and Usenet.
+fn discard(part: &Path) {
+    let _ = if part.is_dir() { std::fs::remove_dir_all(part) } else { std::fs::remove_file(part) };
+}
+
+/// The type of the largest file decides, otherwise the name.
+fn bundle_category(settings: &Settings, files: &[FileEntry], name: &str) -> String {
+    let largest = files.iter().filter(|f| f.selected).max_by_key(|f| f.size);
+    settings.category_of(largest.map_or(name, |f| &f.path)).to_owned()
 }
 
 fn now_ms() -> i64 {
@@ -732,37 +1155,100 @@ fn take_userinfo(url: &mut url::Url, secrets: &mut Secrets) {
     }
 }
 
-fn make_item(new: NewDownload, id: Id) -> Result<Item> {
-    let mut url = http::parse_url(&new.url)?;
-    let mut secrets = new.secrets;
-    take_userinfo(&mut url, &mut secrets);
-    url.set_fragment(None);
+fn make_item(new: NewDownload, id: Id, settings: &Settings) -> Result<(Item, Option<Source>)> {
     let checksum = match new.checksum.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
         Some(c) => Some(file::normalize_checksum(c).ok_or(Error::Invalid("the checksum must be MD5 or SHA-256"))?),
         None => None,
     };
     let chosen = new.file_name.filter(|n| !n.trim().is_empty());
     let auto_name = chosen.is_none();
-    let file_name =
-        file::sanitize(&chosen.or_else(|| file::name_from_url(&url)).unwrap_or_else(|| url.host_str().unwrap_or("").into()));
-    let is_hls = url.path().to_ascii_lowercase().ends_with(".m3u8");
     let dir = new.dir.filter(|d| d.is_absolute());
-    Ok(Item {
+    let mut item = Item {
         id,
-        url: url.into(),
         referer: new.referer.filter(|r| !r.is_empty()),
         user_agent: new.user_agent.filter(|r| !r.is_empty()),
         auto_dir: dir.is_none(),
         dir: dir.unwrap_or_default(),
-        file_name,
         auto_name,
-        queue: new.queue.unwrap_or_else(|| MAIN_QUEUE.into()),
-        kind: if is_hls { Kind::Hls } else { Kind::Http },
         connections: new.connections.map(|c| c.clamp(1, MAX_CONNECTIONS)),
         speed_limit: new.speed_limit,
         checksum,
+        route: new.route,
+        account: new.account.filter(|a| !a.is_empty()),
+        keep: new.keep,
+        airlock: new.airlock,
+        upload: new.upload.filter(|u| !u.is_empty()),
+        incognito: new.incognito,
         added_at: now_ms(),
-        secrets,
+        secrets: new.secrets,
         ..Item::default()
-    })
+    };
+
+    let mut source = None;
+    let suggested;
+    if let Some(encoded) = new.source.filter(|s| !s.is_empty()) {
+        let bytes = STANDARD.decode(encoded.trim()).ok().filter(|b| b.len() <= MAX_SOURCE);
+        let bytes = bytes.ok_or(Error::Invalid("this is not a valid torrent or NZB file"))?;
+        let kind = torrent::inspect(&bytes).ok_or(Error::Invalid("this is not a valid torrent or NZB file"))?;
+        if kind == SourceKind::Torrent {
+            let t = torrent::Torrent::parse(&bytes)?;
+            item.url = format!("magnet:?xt=urn:btih:{}", t.hash);
+            item.kind = Kind::Torrent;
+            suggested = t.name;
+            item.files = t.files;
+        } else {
+            let nzb = usenet::parse(&bytes)?;
+            item.kind = Kind::Usenet;
+            item.files = usenet::entries(&nzb);
+            suggested = nzb.title.or(item.files.first().map(|f| f.path.clone())).unwrap_or_else(|| "usenet".into());
+            item.url = format!("nzb:{}", percent_encoding::utf8_percent_encode(&suggested, percent_encoding::NON_ALPHANUMERIC));
+        }
+        if let Some(select) = &new.select {
+            item.files.iter_mut().enumerate().for_each(|(n, f)| f.selected = select.contains(&n));
+            if !item.files.iter().any(|f| f.selected) {
+                return Err(Error::Invalid("no file is selected"));
+            }
+        }
+        item.total = Some(item.files.iter().filter(|f| f.selected).map(|f| f.size).sum());
+        source = Some((kind, bytes));
+    } else if new.url.trim().get(..7).is_some_and(|s| s.eq_ignore_ascii_case("magnet:")) {
+        item.url = new.url.trim().to_owned();
+        item.url.replace_range(..7, "magnet:");
+        suggested = torrent::magnet_name(&item.url)?;
+        item.kind = Kind::Torrent;
+    } else {
+        let mut url = http::parse_url(&new.url)?;
+        take_userinfo(&mut url, &mut item.secrets);
+        url.set_fragment(None);
+        if settings.privacy.strip_tracking {
+            http::strip_tracking(&mut url);
+        }
+        item.kind = if url.path().to_ascii_lowercase().ends_with(".m3u8") { Kind::Hls } else { Kind::Http };
+        suggested = file::name_from_url(&url).unwrap_or_else(|| url.host_str().unwrap_or("").into());
+        item.url = url.into();
+    }
+    item.file_name = file::sanitize(&chosen.unwrap_or(suggested));
+
+    // Holds for cloud providers as well: it is the same kind of source.
+    if item.kind.is_p2p() && !settings.consented() {
+        return Err(Error::Consent);
+    }
+    if let Some(id) = &item.account {
+        let account = settings.accounts.iter().find(|a| a.id == *id).ok_or(Error::NotFound)?;
+        let provider = providers::provider(&account.provider)?;
+        let fits = match item.kind {
+            Kind::Torrent => provider.torrents,
+            Kind::Usenet => provider.usenet,
+            _ if item.keep => provider.web,
+            _ => provider.links || provider.web,
+        };
+        if !fits || (item.airlock && !provider.airlock) || (item.keep && !provider.library && !provider.web) {
+            return Err(Error::Invalid("this provider does not support that"));
+        }
+        // Without `keep`, services that open links directly save the detour.
+        if item.kind.is_p2p() || item.keep || !provider.links {
+            item.kind = Kind::Remote;
+        }
+    }
+    Ok((item, source))
 }

@@ -11,7 +11,7 @@ fn can_be_driven_from_outside_the_runtime() {
     let (engine, server) = rt.block_on(async {
         (Engine::start(dir.path().join("s.json"), dir.path().join("dl")).unwrap(), common::Server::start().await)
     });
-    engine.set_settings(Settings { proxy_mode: ProxyMode::None, ..engine.settings() }).unwrap();
+    engine.set_settings(Settings { use_system_proxy: false, scan: ScanMode::Off, ..engine.settings() }).unwrap();
     let url = server.put("/a.bin", common::Page::new(common::sample(10)));
     engine.add(vec![NewDownload { url, ..Default::default() }], true).unwrap();
     let start = std::time::Instant::now();

@@ -14,8 +14,8 @@ const MB: usize = 1024 * 1024;
 fn engine(dir: &Path) -> Arc<Engine> {
     let e = Engine::start(dir.join("state.json"), dir.join("dl")).unwrap();
     let mut s = e.settings();
-    s.proxy_mode = ProxyMode::None;
-    s.use_category_dirs = false;
+    s.use_system_proxy = false;
+    s.scan = ScanMode::Off;
     e.set_settings(s).unwrap();
     e
 }

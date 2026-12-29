@@ -1,9 +1,10 @@
 [workspace]
 resolver = "2"
 members = ["crates/engine", "src-tauri"]
+exclude = ["vendor"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/StrongeGurke/downdraft"
@@ -17,3 +18,7 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# Adds interface binding on Windows, see vendor/librqbit-dualstack-sockets/DOWNDRAFT.md.
+[patch.crates-io]
+librqbit-dualstack-sockets = { path = "vendor/librqbit-dualstack-sockets" }
