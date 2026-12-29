@@ -41,7 +41,8 @@ Stop-App
 # Installing over a running version is what an update does.
 Start-Process $exe '--hidden'
 Start-Sleep 3
-Start-Process $Setup '/S /UPDATE /R /ARGS --hidden' -Wait
+# Not `-Wait`, which would also wait for the app it starts.
+$null = (Start-Process $Setup '/S /UPDATE /R /ARGS --hidden' -PassThru).WaitForExit(120000)
 Test-That (Wait-For { Get-Process downdraft -ErrorAction Ignore } 20) 'a silent update restarts the app'
 Test-That (Test-Path $hostKey) 'and keeps the registration'
 Stop-App

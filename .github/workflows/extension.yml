@@ -13,6 +13,7 @@ permissions:
 jobs:
   sign:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       TAG: ${{ inputs.tag }}
       WEB_EXT_API_KEY: ${{ secrets.AMO_ISSUER }}

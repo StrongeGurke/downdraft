@@ -8,7 +8,7 @@ $latest = (gh release view --json tagName --jq .tagName).TrimStart('v')
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Downdraft'
 $version = { (Get-ItemProperty $key -ErrorAction Ignore).DisplayVersion }
 $data = "$env:LOCALAPPDATA\io.github.strongegurke.downdraft"
-Start-Process $Setup '/S' -Wait
+$null = (Start-Process $Setup '/S' -PassThru).WaitForExit(120000)
 "Installed: $(& $version), latest: $latest"
 if ((& $version) -ne '0.1.99') { throw 'The old version is not installed.' }
 
