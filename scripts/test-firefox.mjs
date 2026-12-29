@@ -113,7 +113,7 @@ const same = (file) => fs.existsSync(file) && fs.readFileSync(file).equals(body)
 try {
   await openBrowser();
   const packed = extension.endsWith(".xpi");
-  const { extension: id } = await call("webExtension.install", { extensionData: packed ? { type: "archivePath", path: extension } : { type: "path", path: extension } });
+  const { extension: id } = await call("webExtension.install", { extensionData: packed ? { type: "archivePath", path: extension } : { type: "path", path: extension }, "moz:permanent": packed });
   ok(id === "downdraft@strongegurke.github.io", "the extension installs");
   await sleep(1500);
 
