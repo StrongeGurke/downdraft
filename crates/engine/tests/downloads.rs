@@ -249,3 +249,29 @@ async fn reports_missing_files() {
     assert_eq!(finished(&e, id).await.error.unwrap().code, "expired");
     assert!(e.add(vec![url("file:///c:/windows/win.ini")], true).is_err());
 }
+
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "sets off the virus scanner"]
+async fn threats_are_not_kept() {
+    let (s, _d, e) = setup().await;
+    let mut settings = e.settings();
+    settings.scan = ScanMode::All;
+    e.set_settings(settings).unwrap();
+    // The harmless EICAR test file, reversed so that this source is not flagged.
+    let eicar: Vec<u8> = br"*H+H$!ELIF-TSET-SURIVITNA-DRADNATS-RACIE$}7)CC7)^P(45XZP\4[PA@%P!O5X".iter().rev().copied().collect();
+    let bad = s.put("/invoice.txt", Page::new(eicar));
+    let good = s.put("/letter.txt", Page::new(b"Dear Sir or Madam".to_vec()));
+    let ids = e.add(vec![url(&bad), url(&good)], true).unwrap();
+    let start = Instant::now();
+    while e.items().iter().any(|i| !matches!(i.status, Status::Completed | Status::Failed)) {
+        assert!(start.elapsed() < Duration::from_secs(180), "the scan takes too long");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let (bad, good) = (e.item(ids[0]).unwrap(), e.item(ids[1]).unwrap());
+    assert_eq!(good.status, Status::Completed);
+    assert_eq!(good.scan, Some(ScanState::Clean), "is Defender running?");
+    assert_eq!(bad.status, Status::Failed);
+    assert_eq!(bad.error.as_ref().unwrap().code, "threat");
+    assert!(!bad.path().exists());
+}

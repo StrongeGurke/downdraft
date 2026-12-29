@@ -48,10 +48,19 @@
           "English",
           "German"
         ],
-        "displayLanguageSelector": false
+        "displayLanguageSelector": false,
+        "installerHooks": "nsis/hooks.nsh"
       }
     },
-    "createUpdaterArtifacts": true
+    "createUpdaterArtifacts": true,
+    "copyright": "Copyright 2026 StrongeGurke and contributors",
+    "license": "Apache-2.0",
+    "resources": {
+      "../LICENSE": "LICENSE.txt",
+      "../THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md",
+      "../DISCLAIMER.md": "DISCLAIMER.md",
+      "../PRIVACY.md": "PRIVACY.md"
+    }
   },
   "plugins": {
     "updater": {

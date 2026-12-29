@@ -1,0 +1,21 @@
+# Checks after a release that an older installation really updates itself.
+name: Update test
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  update:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci
+      # The same program, only that it believes to be old.
+      - run: npm run tauri build -- --config scripts/old.json
+      - run: ./scripts/test-update.ps1 -Setup (Get-ChildItem target/release/bundle/nsis/*-setup.exe).FullName
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
