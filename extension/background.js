@@ -46,28 +46,53 @@ async function send(urls, context, caught = false) {
 
 // ---- catching browser downloads --------------------------------------------
 
+const PAGES = { urls: ["http://*/*", "https://*/*"], types: ["main_frame", "sub_frame", "other"] };
+
+/** Remembers something about an address for as long as a download may need. */
+function remember(map, url, value) {
+  map.set(url, value);
+  setTimeout(() => map.delete(url), 60_000);
+}
+
 // A file that answers a form can only be fetched once, by the browser itself.
-const posted = new Set();
+const posted = new Map();
+chrome.webRequest.onBeforeRequest.addListener(({ url, method }) => method !== "GET" && remember(posted, url, true), PAGES);
+chrome.webRequest.onBeforeRedirect.addListener(({ url, redirectUrl }) => posted.has(url) && remember(posted, redirectUrl, true), PAGES);
+
+// Firefox reports a download before it knows the size.
+const sizes = new Map();
+chrome.webRequest.onHeadersReceived.addListener(
+  ({ url, responseHeaders = [] }) => {
+    const length = responseHeaders.find((h) => h.name.toLowerCase() === "content-length")?.value;
+    if (length) remember(sizes, url, Number(length));
+  },
+  PAGES,
+  ["responseHeaders"],
+);
 
 chrome.downloads.onCreated.addListener(async (item) => {
   const url = item.finalUrl || item.url;
   // Private windows stay private; history entries are reported here as well.
   if (item.state !== "in_progress" || item.incognito || item.byExtensionId || !/^https?:/.test(url)) return;
+  // The events above may arrive a moment later than this one.
+  for (let i = 0; i < 15 && !sizes.has(url) && !posted.has(url); i++) await new Promise((r) => setTimeout(r, 20));
   if (posted.has(url) || posted.has(item.url)) return;
-  // Hold the browser's copy until the app has confirmed.
-  const held = await chrome.downloads.pause(item.id).then(() => true, () => false);
-  const release = () => held && chrome.downloads.resume(item.id).catch(() => {});
 
   const { intercept, minSize, skip, sites } = await settings();
-  const size = Math.max(item.fileSize ?? -1, item.totalBytes ?? -1);
-  const small = size >= 0 && size < minSize * 1024;
+  const size = Math.max(item.fileSize ?? -1, item.totalBytes ?? -1, sizes.get(url) ?? -1);
+  if (!intercept || (size >= 0 && size < minSize * 1024)) return;
   const fileName = item.filename?.split(/[\\/]/).pop();
   const endings = [new URL(url).pathname, fileName ?? ""].map((n) => n.split(".").pop().toLowerCase());
+  if (endings.some((e) => words(skip).includes(e))) return;
   const from = [item.referrer, url].filter((u) => URL.canParse(u ?? "")).map((u) => new URL(u).hostname);
-  if (!held || !intercept || small || endings.some((e) => words(skip).includes(e)) || from.some((h) => sites.includes(h))) return release();
+  if (from.some((h) => sites.includes(h))) return;
 
-  if (!(await send([url], { referer: item.referrer, fileName, storeId: item.cookieStoreId }, true))) return release();
+  // The browser carries on until the app has confirmed. Pausing it would be
+  // tidier, but Firefox loses downloads that are paused right at the start.
+  if (!(await send([url], { referer: item.referrer, fileName, storeId: item.cookieStoreId }, true))) return;
   await chrome.downloads.cancel(item.id).catch(() => {});
+  const [copy] = await chrome.downloads.search({ id: item.id }).catch(() => []);
+  if (copy?.state === "complete") await chrome.downloads.removeFile(item.id).catch(() => {});
   await chrome.downloads.erase({ id: item.id }).catch(() => {});
 });
 
@@ -120,12 +145,8 @@ async function showCount(tabId) {
 
 let queue = Promise.resolve();
 chrome.webRequest.onHeadersReceived.addListener(
-  ({ tabId, url, type, method, responseHeaders = [], statusCode }) => {
-    if (method !== "GET" && /_frame$/.test(type)) {
-      posted.add(url);
-      setTimeout(() => posted.delete(url), 60_000);
-    }
-    if (tabId < 0 || type === "sub_frame") return;
+  ({ tabId, url, type, responseHeaders = [], statusCode }) => {
+    if (tabId < 0) return;
     if (type === "main_frame") {
       queue = queue.then(() => chrome.storage.session.remove(key(tabId)));
       return;
@@ -149,7 +170,7 @@ chrome.webRequest.onHeadersReceived.addListener(
       await showCount(tabId);
     }).catch(() => {});
   },
-  { urls: ["http://*/*", "https://*/*"], types: ["main_frame", "sub_frame", "media", "xmlhttprequest", "other"] },
+  { urls: ["http://*/*", "https://*/*"], types: ["main_frame", "media", "xmlhttprequest", "other"] },
   ["responseHeaders"],
 );
 chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove(key(tabId)));
