@@ -30,6 +30,7 @@ struct News {
     port: u16,
     articles: Mutex<Articles>,
     served: AtomicUsize,
+    contacts: AtomicUsize,
     delay: Duration,
 }
 
@@ -41,6 +42,7 @@ impl News {
         let me = s.clone();
         tokio::spawn(async move {
             while let Ok((c, _)) = l.accept().await {
+                me.contacts.fetch_add(1, SeqCst);
                 let me = me.clone();
                 tokio::spawn(async move {
                     let (r, mut w) = c.into_split();
@@ -210,6 +212,26 @@ async fn backup_server_fills_the_gaps() {
     assert!(std::fs::read(d.path().join("dl/My Post/a.bin")).unwrap() == a);
     assert!(std::fs::read(d.path().join("dl/My Post/b.bin")).unwrap() == b);
     assert_eq!(backup.served.load(SeqCst), 3, "the backup server is only for gaps");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_sent_when_the_chosen_way_is_missing() {
+    let (new, all) = post(&[("a.bin", &sample(1000))], "");
+    let news = News::start(all, Duration::ZERO).await;
+    let d = tempfile::tempdir().unwrap();
+    let e = engine(d.path(), vec![news.server("a", false)]);
+    let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    for route in [Route::Proxy, Route::Tor, Route::Vpn] {
+        let mut x = e.settings();
+        x.proxy_url = format!("socks5://127.0.0.1:{dead}");
+        x.vpn_interface = "does not exist".into();
+        x.p2p_route = route;
+        e.set_settings(x).unwrap();
+        assert!(e.check_news(&news.server("a", false), None).await.is_err());
+        let id = e.add(vec![new.clone()], true).unwrap()[0];
+        assert_eq!(finished(&e, id).await.status, Status::Failed, "{route:?}");
+    }
+    assert_eq!(news.contacts.load(SeqCst), 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]

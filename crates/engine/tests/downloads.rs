@@ -163,6 +163,34 @@ async fn recognizes_its_files_after_a_crash() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_sent_when_the_chosen_way_is_missing() {
+    let (s, _d, e) = setup().await;
+    let file = url(&s.put("/a.zip", Page::new(sample(MB))));
+    let stream = url(&s.put("/b.m3u8", Page::new(b"#EXTM3U\n".to_vec())));
+    let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut x = e.settings();
+    x.retries = 0;
+    x.proxy_url = format!("socks5://127.0.0.1:{dead}");
+    x.vpn_interface = "does not exist".into();
+    e.set_settings(x).unwrap();
+    for route in [Route::Proxy, Route::Tor, Route::Vpn] {
+        // Once for these downloads only and once for everything.
+        for global in [false, true] {
+            let mut x = e.settings();
+            x.route = if global { route } else { Route::Direct };
+            e.set_settings(x).unwrap();
+            let with = |d: &NewDownload| NewDownload { route: (!global).then_some(route), ..d.clone() };
+            assert!(e.probe(&with(&file)).await.is_err());
+            for id in e.add(vec![with(&file), with(&stream)], true).unwrap() {
+                assert_eq!(finished(&e, id).await.status, Status::Failed, "{route:?}");
+            }
+        }
+    }
+    let seen = s.requests.lock().unwrap().clone();
+    assert!(seen.is_empty(), "leaked: {seen:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn detects_a_changed_file_and_restarts() {
     let (s, _d, e) = setup().await;
     let mut page = Page::new(sample(8 * MB));
