@@ -5,6 +5,7 @@ targets = ["x86_64-pc-windows-msvc"]
 version = 2
 unmaintained = "workspace"
 ignore = [
+  { id = "RUSTSEC-2026-0543", reason = "chrono has no known vulnerability and librqbit needs it as well" },
   { id = "RUSTSEC-2026-0293", reason = "Only elements whose Drop panics are affected; librqbit-utp stores bytes" },
 ]
 

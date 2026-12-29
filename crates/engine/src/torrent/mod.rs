@@ -159,6 +159,7 @@ pub async fn run(ctx: &Ctx, item: &Item) -> Result<PathBuf> {
     };
     let torrent = Torrent::parse(&bytes)?;
     let (root, files) = ctx.engine()?.apply_bundle(item.id, &torrent.name, torrent.files.clone())?;
+    let _ = ctx.engine()?.save(false).await;
     let selected: Vec<usize> = files.iter().enumerate().filter(|(_, f)| f.selected).map(|(i, _)| i).collect();
     if selected.is_empty() {
         return Err(Error::Invalid("no file is selected"));

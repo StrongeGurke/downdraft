@@ -57,6 +57,15 @@ pub struct NewDownload {
     pub secrets: Secrets,
 }
 
+impl NewDownload {
+    /// Whether the address or the attached file is something we could load.
+    pub fn is_supported(&self) -> bool {
+        self.source.as_ref().is_some_and(|s| !s.is_empty())
+            || self.url.trim().get(..7).is_some_and(|s| s.eq_ignore_ascii_case("magnet:"))
+            || http::parse_url(&self.url).is_ok()
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Probe {
@@ -156,6 +165,7 @@ impl Engine {
         }
         for i in items.iter_mut().filter(|i| i.status == Status::Active) {
             i.status = Status::Queued;
+            recover(i, &settings);
         }
         // A broken proxy setting must not keep the app from starting.
         let client = http::build_client(&settings, None)?;
@@ -747,7 +757,8 @@ impl Engine {
             let started = item.hls_done > 0 || (!item.segments.is_empty() && item.resumable == Some(true));
             if !(started && item.part_path().is_file()) {
                 // Without usable data a leftover partial file only blocks the name.
-                if started {
+                // `resumable` is known as soon as the name belongs to us.
+                if item.resumable.is_some() {
                     discard(&item.part_path());
                 }
                 item.reset();
@@ -807,6 +818,7 @@ impl Engine {
                 engine.settle(&mut engine.lock(), id, result);
                 engine.idle.notify_waiters();
                 engine.pump();
+                let _ = engine.save(false).await;
             }
         });
     }
@@ -1061,7 +1073,9 @@ impl Engine {
         self.emit(Event::Progress(out));
     }
 
-    async fn save(&self, force: bool) -> Result<()> {
+    /// Also called by jobs whenever forgetting something would be costly, such
+    /// as the name of a file they are about to create.
+    pub(crate) async fn save(&self, force: bool) -> Result<()> {
         let _order = self.saving.lock().await;
         let state = {
             let mut i = self.lock();
@@ -1140,6 +1154,30 @@ fn discard(part: &Path) {
 fn bundle_category(settings: &Settings, files: &[FileEntry], name: &str) -> String {
     let largest = files.iter().filter(|f| f.selected).max_by_key(|f| f.size);
     settings.category_of(largest.map_or(name, |f| &f.path)).to_owned()
+}
+
+/// After a crash the list may not know yet that a download had just got its
+/// final name. That name was free when it was chosen, so the file is ours.
+fn recover(item: &mut Item, settings: &Settings) {
+    if item.kind == Kind::Remote || item.resumable.is_none() || item.completed_at.is_some() || item.part_path().exists() {
+        return;
+    }
+    let path = item.path();
+    let single = matches!(item.kind, Kind::Http | Kind::Hls);
+    let Ok(meta) = path.metadata() else { return };
+    if single && (!meta.is_file() || item.total.is_some_and(|t| t != meta.len())) {
+        return;
+    }
+    item.downloaded = bundle::size(&path);
+    item.total = Some(item.downloaded);
+    item.segments.clear();
+    item.completed_at = Some(now_ms());
+    if item.upload.is_none() {
+        item.upload = settings.category(&item.category).and_then(|c| c.upload.clone());
+    }
+    if item.upload.is_none() {
+        item.status = Status::Completed;
+    }
 }
 
 fn now_ms() -> i64 {

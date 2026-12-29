@@ -38,6 +38,7 @@ pub async fn run(ctx: &Ctx, item: &Item) -> Result<PathBuf> {
     let nzb = parse(&bytes)?;
     let name = nzb.title.clone().unwrap_or_else(|| item.file_name.trim_end_matches(".nzb").to_owned());
     let (root, files) = ctx.engine()?.apply_bundle(item.id, &name, entries(&nzb))?;
+    let _ = ctx.engine()?.save(false).await;
     let posts: Vec<Post> = nzb.posts.iter().zip(&files).map(|(p, f)| Post { name: f.path.clone(), ..p.clone() }).collect();
     std::fs::create_dir_all(&root)?;
 

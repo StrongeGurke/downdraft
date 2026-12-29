@@ -232,7 +232,7 @@ pub async fn run(ctx: &Ctx, item: &Item, opened: Option<(Response, PathBuf)>) ->
         None if resume => item.part_path(),
         None => {
             let name = if fragmented { name.trim_end_matches(".ts").to_owned() + ".mp4" } else { name };
-            (ctx.on_meta)(&Meta { name: name.replace(".mp4.mp4", ".mp4"), hls: true, resumable: true, ..Meta::default() })?
+            ctx.reserve(&Meta { name: name.replace(".mp4.mp4", ".mp4"), hls: true, resumable: true, ..Meta::default() }).await?
         }
     };
     let (skip, mut offset) = if resume { (item.hls_done.min(parts.len()), item.downloaded) } else { (0, 0) };

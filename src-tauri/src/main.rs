@@ -137,6 +137,11 @@ pub fn quit_with(app: &AppHandle, after: After) {
 /// Returns whether they are taken care of.
 pub fn offer(app: &AppHandle, downloads: Vec<NewDownload>, caught: bool) -> bool {
     let engine = &app.state::<App>().engine;
+    // What we cannot load has to stay with the browser.
+    let downloads: Vec<_> = downloads.into_iter().filter(NewDownload::is_supported).collect();
+    if downloads.is_empty() {
+        return false;
+    }
     let settings = engine.settings();
     let rule = |d: &NewDownload| {
         let name = d.file_name.clone().unwrap_or_else(|| d.url.split(['?', '#']).next().unwrap_or("").into());

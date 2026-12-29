@@ -143,6 +143,15 @@ impl Ctx {
         self.engine.upgrade().ok_or(Error::Cancelled)
     }
 
+    /// Fixes the name of the file and remembers it before the file exists.
+    pub async fn reserve(&self, meta: &Meta) -> Result<PathBuf> {
+        let part = (self.on_meta)(meta)?;
+        if let Ok(engine) = self.engine() {
+            let _ = engine.save(false).await;
+        }
+        Ok(part)
+    }
+
     pub fn source_path(&self, id: Id, kind: &str) -> PathBuf {
         self.sources.join(format!("{id}.{kind}"))
     }
@@ -371,7 +380,7 @@ async fn run_http(ctx: &Arc<Ctx>, item: &Item) -> Result<PathBuf> {
         if let Some(name) = &ctx.name {
             meta.name = name.clone();
         }
-        let part = (ctx.on_meta)(&meta)?;
+        let part = ctx.reserve(&meta).await?;
         if meta.hls {
             return hls::run(ctx, item, Some((resp, part))).await;
         }

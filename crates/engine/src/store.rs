@@ -4,7 +4,16 @@ use crate::{
     Result,
 };
 use serde::{Deserialize, Serialize};
-use std::{fs, io::Write, path::PathBuf};
+use std::{
+    fs,
+    hash::{DefaultHasher, Hash, Hasher},
+    io::Write,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, Ordering::Relaxed},
+        Arc,
+    },
+};
 
 #[derive(Serialize, Deserialize)]
 struct Record {
@@ -36,19 +45,24 @@ pub struct State {
     pub vault: Vault,
 }
 
-/// Persists everything in one JSON file that is replaced atomically.
+/// Persists everything in one JSON file that is replaced atomically. A second
+/// one holds the settings and accounts, but never the list, for the case that
+/// the first gets damaged.
 #[derive(Debug, Clone)]
 pub struct Store {
     path: PathBuf,
+    /// Hash of what the second file contains.
+    kept: Arc<AtomicU64>,
 }
 
 impl Store {
     pub fn new(path: PathBuf) -> Self {
-        Self { path }
+        Self { path, kept: Arc::default() }
     }
 
     pub fn load(&self) -> State {
         let Ok(text) = fs::read(&self.path) else { return State::default() };
+        let backup = self.path.with_extension("backup.json");
         let parse = |text: &[u8]| {
             let mut value: serde_json::Value = serde_json::from_slice(text)?;
             if let Some(s) = value.get_mut("settings") {
@@ -61,7 +75,10 @@ impl Store {
             Err(_) => {
                 // Keep the damaged file so nothing is lost for good.
                 let _ = fs::rename(&self.path, self.path.with_extension("corrupt.json"));
-                return State::default();
+                match fs::read(backup).ok().and_then(|text| parse(&text).ok()) {
+                    Some(doc) => doc,
+                    None => return State::default(),
+                }
             }
         };
         let items = doc
@@ -88,20 +105,35 @@ impl Store {
         if !state.settings.proxy_url.is_empty() {
             vault.insert(PROXY.into(), std::mem::take(&mut state.settings.proxy_url));
         }
+        let mut hash = DefaultHasher::new();
+        serde_json::to_string(&(&state.settings, &state.queues)).map_err(std::io::Error::other)?.hash(&mut hash);
+        let mut secrets: Vec<_> = vault.iter().collect();
+        secrets.sort();
+        secrets.hash(&mut hash);
+        let hash = hash.finish();
         let vault = if vault.is_empty() { None } else { secret::seal_value(&vault) };
         let items = state.items.into_iter().map(|item| Record { sealed: secret::seal(&item.secrets), item }).collect();
-        let doc = Document { settings: state.settings, queues: state.queues, items, vault };
+        let mut doc = Document { settings: state.settings, queues: state.queues, items, vault };
         if let Some(dir) = self.path.parent() {
             fs::create_dir_all(dir)?;
         }
-        let tmp = self.path.with_extension("tmp");
-        let mut f = fs::File::create(&tmp)?;
-        f.write_all(&serde_json::to_vec(&doc).map_err(std::io::Error::other)?)?;
-        f.sync_data()?;
-        drop(f);
-        fs::rename(&tmp, &self.path)?;
+        replace(&self.path, &doc)?;
+        if self.kept.load(Relaxed) != hash {
+            doc.items.clear();
+            replace(&self.path.with_extension("backup.json"), &doc)?;
+            self.kept.store(hash, Relaxed);
+        }
         Ok(())
     }
+}
+
+fn replace(path: &Path, doc: &Document) -> Result<()> {
+    let tmp = path.with_extension("tmp");
+    let mut f = fs::File::create(&tmp)?;
+    f.write_all(&serde_json::to_vec(doc).map_err(std::io::Error::other)?)?;
+    f.sync_data()?;
+    drop(f);
+    Ok(fs::rename(&tmp, path)?)
 }
 
 #[cfg(test)]
@@ -120,9 +152,14 @@ mod tests {
         store.save(state).unwrap();
         let text = fs::read_to_string(d.path().join("state.json")).unwrap();
         assert!(text.contains("proxyUrl") && !text.contains("hunter2"));
-        let back = store.load();
-        assert_eq!(back.settings.proxy_url, "socks5://me:hunter2@proxy.example");
-        assert_eq!(back.vault["account:1"], "hunter2-key");
+        for damaged in [false, true] {
+            if damaged {
+                fs::write(d.path().join("state.json"), &text[..text.len() / 2]).unwrap();
+            }
+            let back = store.load();
+            assert_eq!(back.settings.proxy_url, "socks5://me:hunter2@proxy.example");
+            assert_eq!(back.vault["account:1"], "hunter2-key");
+        }
     }
 
     #[test]

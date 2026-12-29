@@ -125,6 +125,43 @@ async fn resumes_after_restarting_the_app() {
     assert!(s.sent.load(SeqCst) < 13 * MB as u64, "started over instead of resuming");
 }
 
+/// The process may die at any time, so the list on the disk can be older than
+/// the files next to it.
+#[tokio::test(flavor = "multi_thread")]
+async fn recognizes_its_files_after_a_crash() {
+    let (s, d, e) = setup().await;
+    let (state, data) = (d.path().join("state.json"), sample(8 * MB));
+    let mut page = Page::new(data.clone());
+    page.delay = Duration::from_millis(15);
+    let id = e.add(vec![url(&s.put("/a.bin", page.clone()))], true).unwrap()[0];
+    wait(&e, id, "progress", |i| i.downloaded > MB as u64).await;
+    let old = std::fs::read(&state).unwrap();
+    let listed: serde_json::Value = serde_json::from_slice(&old).unwrap();
+    assert_eq!(listed["items"][0]["fileName"], "a.bin", "the name is stored before the file exists");
+    assert_file(&finished(&e, id).await, &data);
+    e.shutdown().await.unwrap();
+    drop(e);
+
+    // Killed right after the download got its final name.
+    std::fs::write(&state, &old).unwrap();
+    s.sent.store(0, SeqCst);
+    let e = Engine::start(state.clone(), d.path().join("dl")).unwrap();
+    assert_file(&finished(&e, id).await, &data);
+    e.shutdown().await.unwrap();
+    drop(e);
+    assert_eq!(s.sent.load(SeqCst), 0, "loaded again");
+
+    // Killed right after the partial file was created.
+    let dl = d.path().join("dl");
+    std::fs::rename(dl.join("a.bin"), dl.join("a.bin.ddpart")).unwrap();
+    let mut early = listed;
+    early["items"][0]["segments"] = serde_json::json!([]);
+    std::fs::write(&state, early.to_string()).unwrap();
+    let e = Engine::start(state, dl.clone()).unwrap();
+    assert_file(&finished(&e, id).await, &data);
+    assert_eq!(std::fs::read_dir(dl).unwrap().count(), 1, "leftovers");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn detects_a_changed_file_and_restarts() {
     let (s, _d, e) = setup().await;
