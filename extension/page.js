@@ -1,8 +1,9 @@
 // Shared by the popup and the options page.
 const $ = (id) => document.getElementById(id);
-const text = (id) => chrome.i18n.getMessage(id);
+const text = (id, ...values) => chrome.i18n.getMessage(id, values);
 const ask = (message) => chrome.runtime.sendMessage(message);
-const DEFAULTS = { port: 47615, token: "", intercept: true, minSize: 512, skip: "" };
+const DEFAULTS = { intercept: true, minSize: 512, skip: "", sites: [] };
+const EVERYWHERE = { origins: ["<all_urls>"] };
 
 for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = text(el.dataset.i18n);
 
@@ -10,6 +11,26 @@ async function showStatus() {
   const status = await ask({ type: "status" });
   $("status").textContent = text(status);
   $("status").className = status;
+  if ($("help")) $("help").textContent = text(`${status}Help`);
+}
+
+/** The browser lets people withdraw access to pages, which stops everything. */
+async function showAccess() {
+  $("allow").hidden = await chrome.permissions.contains(EVERYWHERE);
+  $("allow").onclick = async () => ($("allow").hidden = await chrome.permissions.request(EVERYWHERE));
+}
+
+async function showSite(sites) {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!/^https?:/.test(tab?.url ?? "")) return;
+  const { hostname } = new URL(tab.url);
+  $("siteRow").hidden = false;
+  $("siteName").textContent = text("site", hostname);
+  $("site").checked = !sites.includes(hostname);
+  $("site").onchange = (e) => {
+    sites = e.target.checked ? sites.filter((s) => s !== hostname) : [...sites, hostname];
+    chrome.storage.local.set({ sites });
+  };
 }
 
 async function showMedia() {
@@ -34,24 +55,24 @@ async function showMedia() {
 
 async function start() {
   const saved = await chrome.storage.local.get(DEFAULTS);
+  const save = (values) => chrome.storage.local.set(values);
   $("intercept").checked = saved.intercept;
+  $("intercept").onchange = (e) => save({ intercept: e.target.checked });
   showStatus();
+  showAccess();
   if ($("media")) {
-    $("intercept").onchange = (e) => chrome.storage.local.set({ intercept: e.target.checked });
     $("options").onclick = () => chrome.runtime.openOptionsPage();
+    showSite(saved.sites);
     showMedia();
     return;
   }
-  for (const id of ["port", "token", "minSize", "skip"]) $(id).value = saved[id];
-  $("save").onclick = async () => {
-    await chrome.storage.local.set({
-      port: Number($("port").value) || DEFAULTS.port,
-      token: $("token").value.trim(),
-      intercept: $("intercept").checked,
-      minSize: Math.max(0, Number($("minSize").value) || 0),
-      skip: $("skip").value,
-    });
-    showStatus();
-  };
+  $("minSize").value = saved.minSize;
+  $("skip").value = saved.skip;
+  $("sites").value = saved.sites.join(" ");
+  $("minSize").onchange = (e) => save({ minSize: Math.max(0, Number(e.target.value) || 0) });
+  $("skip").onchange = (e) => save({ skip: e.target.value });
+  $("sites").onchange = (e) => save({ sites: e.target.value.toLowerCase().split(/[\s,]+/).filter(Boolean) });
+  // The app may be installed while this page is open.
+  addEventListener("focus", showStatus);
 }
 start();

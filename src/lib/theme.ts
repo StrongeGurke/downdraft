@@ -11,6 +11,9 @@ export function hueFor(accent: string, speed: number): number {
   return CALM - (CALM - STORM) * force;
 }
 
+/** Decoration runs on "full", movement that explains something on "reduced". */
+export const calm = () => document.documentElement.dataset.effects !== "full" || matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 const dark = matchMedia("(prefers-color-scheme: dark)");
 
 export function applyTheme(theme: string) {
@@ -18,7 +21,7 @@ export function applyTheme(theme: string) {
   const root = document.documentElement;
   if (root.dataset.theme === next) return;
   const set = () => void (root.dataset.theme = next);
-  if (root.dataset.theme && !document.hidden) document.startViewTransition(set);
+  if (root.dataset.theme && !document.hidden && root.dataset.effects !== "off") document.startViewTransition(set);
   else set();
 }
 

@@ -2,8 +2,9 @@
 <script lang="ts">
   import type { Row } from "../lib/types";
   let { row, height = 5 }: { row: Row; height?: number } = $props();
-  const segmented = $derived(row.total && row.segments.length > 0 && row.kind === "http");
-  const done = $derived(row.status === "completed" ? 1 : row.total ? Math.min(1, row.downloaded / row.total) : 0);
+  const segmented = $derived(row.total && row.segments.length > 0 && row.kind === "http" && row.stage === "transfer");
+  const work = $derived(row.status === "active" && row.stage !== "transfer" && row.stage !== "cloud");
+  const done = $derived(work && row.percent !== null ? row.percent / 100 : row.status === "completed" ? 1 : row.total ? Math.min(1, row.downloaded / row.total) : 0);
 </script>
 
 <div
@@ -21,11 +22,12 @@
         <i style:transform="scaleX({s.end > s.start ? (s.pos - s.start) / (s.end - s.start) : 0})"></i>
       </span>
     {/each}
-  {:else if row.status === "active" && !row.total}
+  {:else if row.status === "active" && (work ? row.percent === null : !row.total)}
     <b></b>
   {:else}
     <span style:left="0" style:width="100%"><i style:transform="scaleX({done})"></i></span>
   {/if}
+  {#if row.status === "active"}<em class="decor"></em>{/if}
 </div>
 
 <style>
@@ -62,6 +64,23 @@
     border-radius: inherit;
     background: var(--a);
     animation: drift 1.4s ease-in-out infinite;
+  }
+  /* Light flows along the bar while data does. */
+  em {
+    position: absolute;
+    inset-block: 0;
+    left: 0;
+    width: 45%;
+    background: linear-gradient(90deg, transparent, oklch(1 0 0 / 0.38), transparent);
+    animation: flow 2.1s linear infinite;
+  }
+  @keyframes flow {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(223%);
+    }
   }
   @keyframes drift {
     from {

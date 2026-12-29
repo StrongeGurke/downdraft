@@ -27,7 +27,6 @@ struct Document {
 /// Vault entries for settings that contain credentials. They are part of
 /// [`Settings`] at run time but never written in plain text.
 const PROXY: &str = "settings.proxyUrl";
-const TOKEN: &str = "settings.browserToken";
 
 #[derive(Default)]
 pub struct State {
@@ -79,18 +78,15 @@ impl Store {
         if let Some(v) = vault.remove(PROXY) {
             settings.proxy_url = v;
         }
-        if let Some(v) = vault.remove(TOKEN) {
-            settings.browser_token = v;
-        }
+        // Version 0.1 paired with the browser extension.
+        vault.remove("settings.browserToken");
         State { settings, queues: doc.queues, items, vault }
     }
 
     pub fn save(&self, mut state: State) -> Result<()> {
         let mut vault = state.vault;
-        for (key, value) in [(PROXY, &mut state.settings.proxy_url), (TOKEN, &mut state.settings.browser_token)] {
-            if !value.is_empty() {
-                vault.insert(key.into(), std::mem::take(value));
-            }
+        if !state.settings.proxy_url.is_empty() {
+            vault.insert(PROXY.into(), std::mem::take(&mut state.settings.proxy_url));
         }
         let vault = if vault.is_empty() { None } else { secret::seal_value(&vault) };
         let items = state.items.into_iter().map(|item| Record { sealed: secret::seal(&item.secrets), item }).collect();
@@ -120,14 +116,12 @@ mod tests {
         let store = Store::new(d.path().join("state.json"));
         let mut state = State::default();
         state.settings.proxy_url = "socks5://me:hunter2@proxy.example".into();
-        state.settings.browser_token = "hunter2-token".into();
         state.vault.insert("account:1".into(), "hunter2-key".into());
         store.save(state).unwrap();
         let text = fs::read_to_string(d.path().join("state.json")).unwrap();
         assert!(text.contains("proxyUrl") && !text.contains("hunter2"));
         let back = store.load();
         assert_eq!(back.settings.proxy_url, "socks5://me:hunter2@proxy.example");
-        assert_eq!(back.settings.browser_token, "hunter2-token");
         assert_eq!(back.vault["account:1"], "hunter2-key");
     }
 

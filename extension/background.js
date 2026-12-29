@@ -1,35 +1,33 @@
 // Works as a Chrome service worker and as a Firefox event page. Data only ever
-// goes to the Downdraft app on 127.0.0.1.
+// goes to the Downdraft app on this computer, which the browser itself starts
+// as a helper program ("native messaging").
 
-const DEFAULTS = { port: 47615, token: "", intercept: true, minSize: 512, skip: "" };
+const HOST = "io.github.strongegurke.downdraft";
+const DEFAULTS = { intercept: true, minSize: 512, skip: "", sites: [] };
 const FILES =
-  /\.(mp4|mkv|webm|avi|mov|wmv|m4v|mp3|flac|wav|aac|ogg|m4a|opus|pdf|docx?|xlsx?|pptx?|epub|zip|rar|7z|tar|gz|bz2|xz|zst|tgz|iso|img|exe|msi|msix|apk|dmg|deb|rpm|appimage|m3u8)$/i;
+  /\.(mp4|mkv|webm|avi|mov|wmv|m4v|mp3|flac|wav|aac|ogg|m4a|opus|pdf|docx?|xlsx?|pptx?|epub|zip|rar|7z|tar|gz|bz2|xz|zst|tgz|iso|img|exe|msi|msix|apk|dmg|deb|rpm|appimage|m3u8|torrent|nzb)$/i;
 const MAX_MEDIA = 30;
 
 const settings = () => chrome.storage.local.get(DEFAULTS);
+const words = (text) => text.toLowerCase().split(/[\s,.]+/).filter(Boolean);
 
-async function request(path, body) {
-  const { port, token } = await settings();
-  const response = await fetch(`http://127.0.0.1:${port}/v1/${path}`, {
-    method: body ? "POST" : "GET",
-    headers: { Authorization: `Bearer ${token}` },
-    body: body && JSON.stringify(body),
-    signal: AbortSignal.timeout(4000),
-  });
-  return response.status;
+/** One question to the app. Never waits forever and never fails. */
+async function tell(message, patience = 25_000) {
+  let timer;
+  const late = new Promise((done) => (timer = setTimeout(done, patience, null)));
+  const answer = await Promise.race([chrome.runtime.sendNativeMessage(HOST, message).catch(() => null), late]);
+  clearTimeout(timer);
+  return answer;
 }
 
 async function status() {
-  try {
-    return (await request("ping")) === 200 ? "connected" : "unpaired";
-  } catch {
-    return "offline";
-  }
+  const answer = await tell({ type: "status" }, 5000);
+  return !answer?.ok ? "missing" : answer.idle ? "idle" : "connected";
 }
 
 /** Adds what the server needs to accept the request a second time. */
 async function describe(url, { referer, fileName, storeId } = {}) {
-  const cookies = await chrome.cookies.getAll({ url, ...(storeId && { storeId }) }).catch(() => []);
+  const cookies = !/^https?:/.test(url) ? [] : await chrome.cookies.getAll({ url, ...(storeId && { storeId }) }).catch(() => []);
   return {
     url,
     referer: /^https?:/.test(referer ?? "") ? referer : null,
@@ -39,59 +37,68 @@ async function describe(url, { referer, fileName, storeId } = {}) {
   };
 }
 
-async function send(urls, context) {
+/** True if the app has taken over. */
+async function send(urls, context, caught = false) {
   const downloads = await Promise.all(urls.map((url) => describe(url, context)));
-  try {
-    return (await request("add", { downloads })) === 200;
-  } catch {
-    return false;
-  }
+  const answer = await tell({ type: "add", downloads, caught });
+  return !!answer?.ok && answer.taken !== false;
 }
 
 // ---- catching browser downloads --------------------------------------------
+
+// A file that answers a form can only be fetched once, by the browser itself.
+const posted = new Set();
 
 chrome.downloads.onCreated.addListener(async (item) => {
   const url = item.finalUrl || item.url;
   // Private windows stay private; history entries are reported here as well.
   if (item.state !== "in_progress" || item.incognito || item.byExtensionId || !/^https?:/.test(url)) return;
-  const { intercept, token, minSize, skip } = await settings();
-  if (!intercept || !token) return;
-  const size = Math.max(item.fileSize ?? -1, item.totalBytes ?? -1);
-  if (size >= 0 && size < minSize * 1024) return;
-  const extension = new URL(url).pathname.split(".").pop().toLowerCase();
-  if (skip.toLowerCase().split(/[\s,.]+/).filter(Boolean).includes(extension)) return;
-
+  if (posted.has(url) || posted.has(item.url)) return;
   // Hold the browser's copy until the app has confirmed.
-  await chrome.downloads.pause(item.id).catch(() => {});
+  const held = await chrome.downloads.pause(item.id).then(() => true, () => false);
+  const release = () => held && chrome.downloads.resume(item.id).catch(() => {});
+
+  const { intercept, minSize, skip, sites } = await settings();
+  const size = Math.max(item.fileSize ?? -1, item.totalBytes ?? -1);
+  const small = size >= 0 && size < minSize * 1024;
   const fileName = item.filename?.split(/[\\/]/).pop();
-  if (await send([url], { referer: item.referrer, fileName })) {
-    await chrome.downloads.cancel(item.id).catch(() => {});
-    await chrome.downloads.erase({ id: item.id }).catch(() => {});
-  } else {
-    await chrome.downloads.resume(item.id).catch(() => {});
-  }
+  const endings = [new URL(url).pathname, fileName ?? ""].map((n) => n.split(".").pop().toLowerCase());
+  const from = [item.referrer, url].filter((u) => URL.canParse(u ?? "")).map((u) => new URL(u).hostname);
+  if (!held || !intercept || small || endings.some((e) => words(skip).includes(e)) || from.some((h) => sites.includes(h))) return release();
+
+  if (!(await send([url], { referer: item.referrer, fileName, storeId: item.cookieStoreId }, true))) return release();
+  await chrome.downloads.cancel(item.id).catch(() => {});
+  await chrome.downloads.erase({ id: item.id }).catch(() => {});
 });
 
 // ---- context menu ----------------------------------------------------------
 
-chrome.runtime.onInstalled.addListener(({ reason }) => {
+function createMenus() {
   chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({ id: "link", title: chrome.i18n.getMessage("menuLink"), contexts: ["link", "image", "video", "audio"] });
-    chrome.contextMenus.create({ id: "page", title: chrome.i18n.getMessage("menuPage"), contexts: ["page"] });
+    const add = (id, contexts) => chrome.contextMenus.create({ id, contexts, title: chrome.i18n.getMessage(id) }, () => void chrome.runtime.lastError);
+    add("menuLink", ["link", "image", "video", "audio"]);
+    add("menuPage", ["page"]);
   });
+}
+// Both, because a browser may forget menus when it restarts.
+chrome.runtime.onStartup.addListener(createMenus);
+chrome.runtime.onInstalled.addListener(({ reason }) => {
+  createMenus();
   if (reason === "install") chrome.runtime.openOptionsPage();
+  // Pairing codes are a thing of the past.
+  chrome.storage.local.remove(["port", "token"]);
 });
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   let urls = [info.linkUrl || info.srcUrl];
-  if (info.menuItemId === "page") {
+  if (info.menuItemId === "menuPage") {
     const [{ result }] = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       func: () => [...document.links].map((a) => a.href),
     });
     urls = [...new Set(result)].filter((u) => URL.canParse(u) && FILES.test(new URL(u).pathname));
   }
-  urls = urls.filter((u) => /^https?:/.test(u ?? "")).slice(0, 1000);
+  urls = urls.filter((u) => /^(https?|magnet):/.test(u ?? "")).slice(0, 1000);
   const ok = urls.length > 0 && (await send(urls, { referer: info.pageUrl, storeId: tab?.cookieStoreId }));
   flash(tab?.id, ok ? "✓" : "!");
 });
@@ -113,8 +120,12 @@ async function showCount(tabId) {
 
 let queue = Promise.resolve();
 chrome.webRequest.onHeadersReceived.addListener(
-  ({ tabId, url, type, responseHeaders = [], statusCode }) => {
-    if (tabId < 0) return;
+  ({ tabId, url, type, method, responseHeaders = [], statusCode }) => {
+    if (method !== "GET" && /_frame$/.test(type)) {
+      posted.add(url);
+      setTimeout(() => posted.delete(url), 60_000);
+    }
+    if (tabId < 0 || type === "sub_frame") return;
     if (type === "main_frame") {
       queue = queue.then(() => chrome.storage.session.remove(key(tabId)));
       return;
@@ -138,7 +149,7 @@ chrome.webRequest.onHeadersReceived.addListener(
       await showCount(tabId);
     }).catch(() => {});
   },
-  { urls: ["http://*/*", "https://*/*"], types: ["main_frame", "media", "xmlhttprequest", "other"] },
+  { urls: ["http://*/*", "https://*/*"], types: ["main_frame", "sub_frame", "media", "xmlhttprequest", "other"] },
   ["responseHeaders"],
 );
 chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove(key(tabId)));

@@ -516,8 +516,6 @@ pub struct Settings {
     pub effects: String,
     pub language: String,
     pub browser_integration: bool,
-    pub browser_port: u16,
-    pub browser_token: String,
     /// Ask before starting downloads that were caught by the browser extension.
     pub confirm_browser: bool,
     /// The first-run dialog has been completed.
@@ -595,8 +593,6 @@ impl Default for Settings {
             effects: "full".into(),
             language: "en".into(),
             browser_integration: true,
-            browser_port: 47615,
-            browser_token: String::new(),
             confirm_browser: true,
             welcomed: false,
         }

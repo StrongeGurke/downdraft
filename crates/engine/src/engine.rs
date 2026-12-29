@@ -567,10 +567,12 @@ impl Engine {
         Ok(())
     }
 
-    /// Password for archives or protected links, for the next attempt.
-    pub fn set_password(&self, id: Id, password: &str) -> Result<()> {
+    /// Sign-in for the next attempt. Archives and protected links only need
+    /// the password.
+    pub fn set_login(&self, id: Id, username: &str, password: &str) -> Result<()> {
         let mut i = self.lock();
-        i.item(id).ok_or(Error::NotFound)?.secrets.password = password.into();
+        let secrets = &mut i.item(id).ok_or(Error::NotFound)?.secrets;
+        (secrets.username, secrets.password) = (username.into(), password.into());
         i.dirty = true;
         Ok(())
     }

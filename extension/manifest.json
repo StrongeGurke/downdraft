@@ -2,20 +2,51 @@
   "manifest_version": 3,
   "name": "Downdraft",
   "description": "__MSG_description__",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "default_locale": "en",
+  "icons": {
+    "32": "icons/32.png",
+    "128": "icons/128.png"
+  },
+  "permissions": [
+    "nativeMessaging",
+    "downloads",
+    "cookies",
+    "contextMenus",
+    "storage",
+    "scripting",
+    "activeTab",
+    "webRequest"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "scripts": [
+      "background.js"
+    ]
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": "icons/32.png"
+  },
+  "options_ui": {
+    "page": "options.html"
+  },
   "minimum_chrome_version": "121",
-  "icons": { "32": "icons/32.png", "128": "icons/128.png" },
-  "permissions": ["downloads", "cookies", "contextMenus", "storage", "scripting", "activeTab", "webRequest"],
-  "host_permissions": ["<all_urls>"],
-  "background": { "service_worker": "background.js", "scripts": ["background.js"] },
-  "action": { "default_popup": "popup.html", "default_icon": "icons/32.png" },
-  "options_ui": { "page": "options.html" },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtiC9egEaSrJ7HoT/G7TrWHFDJtuxNneZMWoavfFqwIA8Nv14s/MThwFg0ESLqtYCMUbW1zHyEmaMnGj6c7BGZb2L+vBXNoqtdfq4vZzCAidk10SJtz/NwnVvH893KYBkd4aCn16L1FWkPEcgPJ5BP3f69ZlQJAFDvNmZEYjzELP4VJl/8UdeS6tvLGLxFD9lwVXnBZ3rLqjJFgoLYIYwbdlDa6nrVS1fXPOPRcYaNv2yD03c92DCIFpVhadF4V0QUUwKhtZgi3R0mOJz5u92wBONkTl4+5aUBnUSdBAvPH9Py2uDDNzzIh/Qyjt43O1AB5qnw4wROvoU9tMAZyeSKwIDAQAB",
   "browser_specific_settings": {
     "gecko": {
       "id": "downdraft@strongegurke.github.io",
       "strict_min_version": "140.0",
-      "data_collection_permissions": { "required": ["none"] }
+      "update_url": "https://github.com/StrongeGurke/downdraft/releases/latest/download/firefox-updates.json",
+      "data_collection_permissions": {
+        "required": [
+          "browsingActivity",
+          "websiteContent"
+        ]
+      }
     }
   }
 }

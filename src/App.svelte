@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import AddDialog from "./components/AddDialog.svelte";
+  import Cloud from "./components/Cloud.svelte";
+  import Consent from "./components/Consent.svelte";
   import Details from "./components/Details.svelte";
   import Header from "./components/Header.svelte";
   import Icon from "./components/Icon.svelte";
@@ -11,8 +13,11 @@
   import Sidebar from "./components/Sidebar.svelte";
   import SmallDialogs from "./components/SmallDialogs.svelte";
   import Toasts from "./components/Toasts.svelte";
+  import Welcome from "./components/Welcome.svelte";
   import { api } from "./lib/api";
   import { t } from "./lib/i18n.svelte";
+  import { readSources } from "./lib/sources";
+  import { pop } from "./lib/motion";
   import { store } from "./lib/store.svelte";
   import { applyTheme, hueFor, onSystemTheme } from "./lib/theme";
 
@@ -63,7 +68,7 @@
       store.toggle(store.selected);
     } else if (e.key === "Enter" && store.selected.length === 1) {
       const r = store.selected[0];
-      if (r.status === "completed") store.run(api.openFile(r.id));
+      if (r.status === "completed" && !r.moved && r.kind !== "remote") store.open(r.id);
       else store.details = !store.details;
     }
   }
@@ -79,7 +84,10 @@
   function drop(e: DragEvent) {
     e.preventDefault();
     dropping = false;
-    if (!store.dialog) take(e.dataTransfer?.getData("text/uri-list") || e.dataTransfer?.getData("text") || "");
+    if (store.dialog) return;
+    const files = [...(e.dataTransfer?.files ?? [])];
+    if (files.length) return void readSources(files).then((downloads) => downloads.length && (store.dialog = { kind: "add", downloads }));
+    take(e.dataTransfer?.getData("text/uri-list") || e.dataTransfer?.getData("text") || "");
   }
 
   const pausable = $derived(store.all.some((r) => r.status === "active" || r.status === "queued"));
@@ -97,7 +105,7 @@
 />
 
 {#if store.ready}
-  <div class={["app", { dropping }]}>
+  <div class="app">
     <div class="title" data-tauri-drag-region>
       <span class="brand" data-tauri-drag-region>Downdraft</span>
       <div class="search"><Icon name="search" /><input bind:this={search} bind:value={store.query} placeholder={t("search")} aria-label={t("search")} spellcheck="false" /></div>
@@ -116,7 +124,7 @@
       <Sidebar />
       <main>
         <Header />
-        <List />
+        {#if store.view.kind === "cloud"}{#key store.view.id}<Cloud account={store.view.id} />{/key}{:else}<List />{/if}
       </main>
       <Details />
     </div>
@@ -125,11 +133,17 @@
   {#if store.dialog?.kind === "add"}
     {#key store.dialog}<AddDialog downloads={store.dialog.downloads} />{/key}
   {:else if store.dialog?.kind === "settings"}
-    <SettingsDialog />
+    <SettingsDialog initial={store.dialog.tab} />
+  {:else if store.dialog?.kind === "welcome"}
+    <Welcome />
   {:else if store.dialog?.kind === "queue"}
     <QueueDialog queue={store.dialog.queue} />
   {:else if store.dialog}
     {#key store.dialog}<SmallDialogs dialog={store.dialog} />{/key}
+  {/if}
+  {#if store.asking}<Consent />{/if}
+  {#if dropping}
+    <div class="drop" transition:pop={{ from: 0.97, y: 0 }}><span><Icon name="download" /></span><b>{t("dropHere")}</b></div>
   {/if}
   <Menu />
   <Toasts />
@@ -140,10 +154,33 @@
     display: flex;
     flex-direction: column;
     height: 100%;
-    transition: box-shadow 0.2s;
   }
-  .dropping {
-    box-shadow: inset 0 0 0 3px var(--a);
+  .drop {
+    position: fixed;
+    inset: 10px;
+    z-index: 40;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 14px;
+    border: 2px dashed var(--a);
+    border-radius: 18px;
+    background: color-mix(in oklab, var(--bg), transparent 14%);
+    font-size: 22px;
+    pointer-events: none;
+  }
+  .drop span {
+    animation: bounce 0.9s ease-in-out infinite alternate;
+  }
+  .drop :global(svg) {
+    width: 56px;
+    height: 56px;
+    color: var(--a);
+  }
+  @keyframes bounce {
+    to {
+      transform: translateY(12px);
+    }
   }
   .title {
     display: flex;
@@ -154,9 +191,9 @@
   }
   .brand {
     width: 214px;
-    font-size: 15px;
+    font-size: 18px;
     font-weight: 700;
-    font-stretch: 118%;
+    letter-spacing: -0.01em;
   }
   .search {
     position: relative;

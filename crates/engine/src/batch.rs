@@ -42,13 +42,14 @@ fn parse_range(s: &str) -> Option<Vec<String>> {
     (from <= to).then(|| (from..=to).take(MAX_BATCH).map(|n| format!("{n:0width$}")).collect())
 }
 
-/// Finds all http(s) addresses in arbitrary text, in order and without duplicates.
+/// Finds all http(s) addresses and magnet links in arbitrary text, in order and without duplicates.
 pub fn extract_urls(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for token in text.split(|c: char| c.is_whitespace() || matches!(c, '"' | '<' | '>' | '\'')) {
-        let Some(at) = token.find("http://").or_else(|| token.find("https://")) else { continue };
+        // Magnet links contain the addresses of trackers, so they come first.
+        let Some(at) = ["magnet:?", "http://", "https://"].iter().find_map(|p| token.find(p)) else { continue };
         let candidate = token[at..].trim_end_matches([',', ';']);
-        let valid = url::Url::parse(candidate).is_ok_and(|u| u.has_host());
+        let valid = url::Url::parse(candidate).is_ok_and(|u| u.has_host() || u.scheme() == "magnet");
         if valid && !out.iter().any(|u| u == candidate) {
             out.push(candidate.to_owned());
         }

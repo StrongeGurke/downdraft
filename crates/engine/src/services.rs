@@ -79,6 +79,27 @@ impl Engine {
         http::build_client(&settings, Some(&url))
     }
 
+    /// Local proxy that leads through `route`, for requests made outside of
+    /// the engine. Direct connections do not need one.
+    pub async fn proxy_for(&self, route: Route) -> Result<Option<String>> {
+        if route == Route::Direct {
+            return Ok(None);
+        }
+        self.net.ready(route).await?;
+        self.net.socks_url(route, "app").await.map(Some)
+    }
+
+    /// Whether there is something at an address of our own project.
+    pub async fn exists(&self, url: &str) -> bool {
+        let Ok(client) = self.client_for(self.settings().route, "app").await else { return false };
+        matches!(client.head(url).send().await, Ok(r) if r.status().is_success())
+    }
+
+    /// Keeps Tor running while the result is held.
+    pub fn keep_tor(&self) -> impl Drop {
+        self.net.tor.lease()
+    }
+
     pub fn interfaces(&self) -> Vec<net::Interface> {
         net::interfaces()
     }

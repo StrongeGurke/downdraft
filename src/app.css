@@ -9,9 +9,13 @@
   --a: oklch(var(--al) var(--ac) var(--hue));
   --a-soft: oklch(var(--al) var(--ac) var(--hue) / 0.16);
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* A spring that overshoots once, sampled from a damped oscillation. */
+  --spring: linear(0, 0.057 4%, 0.2 8%, 0.576 16.5%, 0.878 25%, 1.024 32%, 1.072 38.5%, 1.066 46%, 1.021 59%, 0.997 72%, 0.996 84%, 1);
   --radius: 10px;
-  font: 400 13.5px/1.4 "Archivo Variable", "Segoe UI", system-ui, sans-serif;
-  font-variant-numeric: tabular-nums;
+  font: 400 14.5px/1.4 "Source Serif 4 Variable", "Source Serif 4", Georgia, "Times New Roman", serif;
+  font-optical-sizing: auto;
+  font-variant-numeric: tabular-nums lining-nums;
+  -webkit-font-smoothing: antialiased;
   color: var(--text);
   background: var(--bg);
   transition: --hue 1.2s linear;
@@ -84,7 +88,8 @@ svg.i {
   flex: none;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.7;
+  display: block;
+  stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -103,15 +108,17 @@ svg.i {
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--raised);
-  font-weight: 550;
+  font-weight: 600;
+  line-height: 1;
   white-space: nowrap;
-  transition: background 0.15s, border-color 0.15s, transform 0.2s var(--ease), opacity 0.15s;
+  transition: background 0.15s, border-color 0.15s, color 0.15s, transform 0.45s var(--spring), opacity 0.15s;
 }
 .btn:hover:not(:disabled) {
   background: color-mix(in oklab, var(--raised), var(--text) 8%);
 }
 .btn:active:not(:disabled) {
-  transform: scale(0.97);
+  transform: scale(0.95);
+  transition-duration: 0.15s, 0.15s, 0.15s, 0.08s, 0.15s;
 }
 .btn:disabled {
   opacity: 0.45;
@@ -137,14 +144,33 @@ svg.i {
   border-radius: 8px;
   background: none;
   color: var(--dim);
-  transition: background 0.15s, color 0.15s, transform 0.2s var(--ease);
+  transition: background 0.15s, color 0.15s, transform 0.45s var(--spring);
 }
 .icon:hover {
   background: var(--hover);
   color: var(--text);
 }
 .icon:active {
-  transform: scale(0.9);
+  transform: scale(0.85);
+}
+/* Symbols answer the pointer with a small movement of their own. */
+:is(.btn, .icon, .entry) > svg.i {
+  transition: transform 0.55s var(--spring);
+}
+:is(.btn, .icon, .entry):hover > :is(.i-plus, .i-x) {
+  transform: rotate(90deg);
+}
+:is(.btn, .icon, .entry):hover > .i-gear {
+  transform: rotate(60deg);
+}
+:is(.btn, .icon, .entry):hover > :is(.i-refresh-cw, .i-rotate-cw) {
+  transform: rotate(180deg);
+}
+:is(.btn, .icon, .entry):hover > :is(.i-play, .i-pause, .i-folder, .i-edit, .i-cloud, .i-trash-2, .i-check) {
+  transform: scale(1.16);
+}
+:is(.btn, .icon, .entry):hover > :is(.i-download, .i-cloud-download, .i-active) {
+  transform: translateY(2px);
 }
 
 .field {
@@ -154,7 +180,94 @@ svg.i {
 }
 .field > span {
   color: var(--dim);
+  font-size: 13.5px;
+}
+.hint {
+  color: var(--dim);
+  font-size: 13.5px;
+}
+.bad {
+  color: var(--bad);
+}
+.good {
+  color: oklch(var(--al) var(--ac) 150);
+}
+.pick {
+  display: flex;
+  gap: 6px;
+}
+.pick > input {
+  flex: 1;
+}
+.grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.wide {
+  grid-column: 1 / -1;
+}
+.wait {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  border: 2px solid var(--track);
+  border-top-color: var(--a);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+.card {
+  display: grid;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: color-mix(in oklab, var(--panel), var(--raised) 45%);
+}
+.card.warn {
+  border-color: color-mix(in oklab, var(--bad), transparent 55%);
+}
+.cardhead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+}
+.cardhead > b {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 640;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 99px;
+  background: var(--track);
+  color: var(--dim);
   font-size: 12.5px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--a);
+  font-weight: 600;
+  text-align: left;
+}
+.link:hover {
+  text-decoration: underline;
 }
 input:not([type="checkbox"], [type="range"], [type="radio"]),
 select,
@@ -167,13 +280,14 @@ textarea {
   background: var(--bg);
   user-select: text;
   -webkit-user-select: text;
-  transition: border-color 0.15s;
+  transition: border-color 0.15s, box-shadow 0.25s;
 }
 input:focus,
 select:focus,
 textarea:focus {
   outline: none;
   border-color: var(--a);
+  box-shadow: 0 0 0 3px var(--a-soft);
 }
 input[type="range"] {
   width: 100%;
@@ -212,12 +326,28 @@ option {
   }
 }
 
+/* "Reduced" keeps movement that explains something and drops decoration. */
+:root:not([data-effects="full"]) .decor {
+  display: none !important;
+}
+:root[data-effects="off"] :is(*, *::before, *::after),
+:root[data-effects="off"]::view-transition-new(root) {
+  animation-duration: 0.01ms !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
 @media (prefers-reduced-motion: reduce) {
+  .decor {
+    display: none !important;
+  }
   *,
   *::before,
   *::after,
   ::view-transition-new(root) {
     animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
 }

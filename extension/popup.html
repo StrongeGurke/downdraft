@@ -4,7 +4,9 @@
 <link rel="stylesheet" href="style.css" />
 <body>
   <header><h1>Downdraft</h1><span id="status" role="status"></span></header>
+  <button id="allow" class="main" data-i18n="allow" hidden></button>
   <label class="row"><span data-i18n="intercept"></span><input id="intercept" type="checkbox" /></label>
+  <label class="row" id="siteRow" hidden><span id="siteName"></span><input id="site" type="checkbox" /></label>
   <h2 data-i18n="media"></h2>
   <div id="media"></div>
   <button id="options" data-i18n="options"></button>
