@@ -45,36 +45,40 @@ const MAX_ARTICLES: usize = 5_000_000;
 pub fn parse(bytes: &[u8]) -> Result<Nzb> {
     let bad = || Error::Invalid("this is not a valid NZB file");
     // External entities are not supported by the parser, so none are loaded.
-    let mut reader = Reader::from_reader(bytes);
+    let source = match std::str::from_utf8(bytes) {
+        Ok(s) => s.into(),
+        // Old indexers write ISO-8859-1, where every byte is one character.
+        Err(_) => std::borrow::Cow::Owned(bytes.iter().map(|&b| char::from(b)).collect::<String>()),
+    };
+    let mut reader = Reader::from_str(&source);
     let config = reader.config_mut();
     config.expand_empty_elements = true;
     let (mut nzb, mut post, mut article) = (Nzb::default(), None::<Post>, Article::default());
-    let (mut buf, mut text, mut meta, mut count) = (Vec::new(), String::new(), String::new(), 0);
+    let (mut text, mut meta, mut count) = (String::new(), String::new(), 0);
     loop {
-        match reader.read_event_into(&mut buf).map_err(|_| bad())? {
+        match reader.read_event().map_err(|_| bad())? {
             Event::Start(e) => {
                 text.clear();
                 let attr = |name: &str| {
                     let a = e.try_get_attribute(name).ok().flatten()?;
-                    Some(a.unescape_value().ok()?.into_owned())
+                    Some(a.normalized_value(quick_xml::XmlVersion::Implicit1_0).ok()?.into_owned())
                 };
                 match e.local_name().as_ref() {
-                    b"file" => {
+                    "file" => {
                         post = Some(Post { name: name_from_subject(&attr("subject").unwrap_or_default()), ..Post::default() })
                     }
-                    b"segment" => {
+                    "segment" => {
                         let number = |n: &str| attr(n).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
                         article = Article { id: String::new(), bytes: number("bytes"), number: number("number") as u32 };
                     }
-                    b"meta" => meta = attr("type").unwrap_or_default().to_ascii_lowercase(),
+                    "meta" => meta = attr("type").unwrap_or_default().to_ascii_lowercase(),
                     _ => {}
                 }
             }
-            Event::Text(t) => text.push_str(&t.decode().map_err(|_| bad())?),
-            Event::CData(t) => text.push_str(&t.decode().map_err(|_| bad())?),
+            Event::Text(t) => text.push_str(&t.xml10_content()),
+            Event::CData(t) => text.push_str(&t.xml10_content()),
             Event::GeneralRef(r) => {
-                let name = r.decode().map_err(|_| bad())?;
-                text.push_str(quick_xml::escape::resolve_predefined_entity(&name).unwrap_or(""));
+                text.push_str(quick_xml::escape::resolve_predefined_entity(&r.xml10_content()).unwrap_or(""));
                 if let Ok(Some(c)) = r.resolve_char_ref() {
                     text.push(c);
                 }
@@ -82,7 +86,7 @@ pub fn parse(bytes: &[u8]) -> Result<Nzb> {
             Event::End(e) => {
                 let value = text.trim();
                 match e.local_name().as_ref() {
-                    b"segment" => {
+                    "segment" => {
                         // The id is sent to servers and must not carry commands.
                         let id = value.trim_matches(['<', '>']);
                         let clean = !id.is_empty() && id.len() < 250 && id.bytes().all(|b| b.is_ascii_graphic());
@@ -94,19 +98,19 @@ pub fn parse(bytes: &[u8]) -> Result<Nzb> {
                             p.articles.push(Article { id: id.to_owned(), ..std::mem::take(&mut article) });
                         }
                     }
-                    b"group" => {
+                    "group" => {
                         if let Some(p) = &mut post {
                             p.groups.push(value.to_owned());
                         }
                     }
-                    b"file" => {
+                    "file" => {
                         if let Some(mut p) = post.take().filter(|p| !p.articles.is_empty()) {
                             p.articles.sort_by_key(|a| a.number);
                             p.articles.dedup_by_key(|a| a.number);
                             nzb.posts.push(p);
                         }
                     }
-                    b"meta" if !value.is_empty() => match meta.as_str() {
+                    "meta" if !value.is_empty() => match meta.as_str() {
                         "title" | "name" => nzb.title = Some(file::sanitize(value)),
                         "password" => nzb.password = Some(value.to_owned()),
                         _ => {}
@@ -118,7 +122,6 @@ pub fn parse(bytes: &[u8]) -> Result<Nzb> {
             Event::Eof => break,
             _ => {}
         }
-        buf.clear();
     }
     if nzb.posts.is_empty() {
         return Err(bad());
@@ -136,6 +139,21 @@ fn name_from_subject(subject: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_old_encodings_and_survives_hostile_files() {
+        let file = |subject: &str| {
+            format!("<?xml version=\"1.0\" encoding=\"iso-8859-1\"?><nzb><file subject=\"{subject}\"><segments><segment number=\"1\">a@b</segment></segments></file></nzb>")
+        };
+        let latin1: Vec<u8> = file("&quot;Gr\u{fc}\u{df}e.txt&quot;").chars().map(|c| c as u8).collect();
+        assert_eq!(parse(&latin1).unwrap().posts[0].name, "Gr\u{fc}\u{df}e.txt");
+
+        let start = std::time::Instant::now();
+        let attributes: String = (0..50_000).map(|i| format!(" a{i}=\"x\"")).collect();
+        let _ = parse(format!("<nzb><file{attributes}/></nzb>").as_bytes());
+        let _ = parse("<nzb><a>".repeat(200_000).as_bytes());
+        assert!(start.elapsed() < std::time::Duration::from_secs(5), "{:?}", start.elapsed());
+    }
 
     #[test]
     fn reads_posts_and_metadata() {

@@ -23,7 +23,7 @@ librqbit-core = { version = "9.1", default-features = false, features = ["sha1-c
 librqbit-sha1-wrapper = { version = "9.1", default-features = false, features = ["sha1-crypto-hash"] }
 native-tls = "0.2"
 percent-encoding = "2"
-quick-xml = "0.38"
+quick-xml = "0.43"
 rust-par2 = "0.2"
 # HTTP/2 is left out on purpose: it would multiplex all segments over a single
 # TCP connection, which defeats segmented downloading.
