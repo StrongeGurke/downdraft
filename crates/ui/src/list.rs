@@ -142,7 +142,7 @@ fn row(app: &mut App, ui: &mut Ui, n: usize, i: &Item, ids: &[Id]) {
     let tile = Rect::from_min_size(rect.min + vec2(10.0, 12.0), vec2(42.0, 42.0));
     app.art.tile(ui, &th, tile, i);
 
-    let tools = Rect::from_min_max(pos2(rect.right() - 74.0, rect.top()), rect.max);
+    let tools = Rect::from_min_max(pos2(rect.right() - 138.0, rect.top()), rect.max);
     let body = Rect::from_min_max(pos2(tile.right() + 14.0, rect.top() + 7.0), pos2(tools.left() - 6.0, rect.bottom()));
     let line = |k: f32| Rect::from_min_size(pos2(body.left(), body.top() + k), vec2(body.width(), 20.0));
     let done = i.status == Status::Completed;
@@ -193,6 +193,14 @@ fn row(app: &mut App, ui: &mut Ui, n: usize, i: &Item, ids: &[Id]) {
         if icon_button(&mut buttons, &th, if on { "pause" } else { "play" }, t(if on { "pause" } else { "resume" })).clicked() {
             app.toggle(&[i.id]);
         }
+    } else {
+        buttons.add_space(32.0);
+    }
+    if icon_button(&mut buttons, &th, "chart-column", t("stats")).clicked() {
+        app.open(Dialog::Stats(Box::new(crate::stats::State::new(i.id))));
+    }
+    if playable(i) && icon_button(&mut buttons, &th, "circle-play", t("watch")).clicked() {
+        app.run(Ask::Play { id: i.id, file: None });
     }
 
     if r.clicked() || r.secondary_clicked() && !chosen {

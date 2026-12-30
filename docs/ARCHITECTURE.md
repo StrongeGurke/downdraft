@@ -4,10 +4,10 @@
 extension/        browser extension (Manifest V3, no build step)
       │  native messaging: the browser starts downdraft.exe as a helper (native.rs)
       │  the helper passes messages on to the running app (bridge.rs) or starts it
-src-tauri/        desktop shell: window, tray, notifications, updates
-      │  method calls and an event channel
-crates/engine/    download engine, no UI dependencies
-src/              Svelte 5 interface, talks to the shell through src/lib/api.ts
+src-tauri/        the program in the background: tray, notifications, updates, player window
+      │  method calls and an event channel          │  JSON lines over stdin and stdout
+crates/engine/    download engine, no UI            crates/ui/   the window, a process of its own
+player/           page of the small player window
 ```
 
 ## Engine
@@ -27,8 +27,12 @@ src/              Svelte 5 interface, talks to the shell through src/lib/api.ts
 | `net/` | routes: direct, bound to a VPN adapter, proxy, Tor |
 | `scan.rs`, `reputation.rs` | Microsoft Defender, VirusTotal |
 | `video.rs` | videos from web pages with yt-dlp |
-| `stream.rs` | loopback server for playing cloud files along the chosen route |
+| `stream.rs` | loopback server for playing: cloud files, finished files and downloads that are still running |
 | `torrent/seed.rs` | sharing finished torrents, read only |
+| `search/` | Prowlarr, Torznab, Newznab, RSS and sites with CSS selectors |
+| `trackers.rs` | checks trackers added by the user |
+| `geo.rs` | country of an address from a bundled table |
+| `logos.rs` | logos of sites that are not included, with a cache |
 | `components.rs` | optional helper programs with pinned checksums |
 | `bundle.rs` | downloads that consist of several files |
 | `http.rs` | client, requests, reading response headers |
@@ -58,11 +62,35 @@ the error `changed` instead of mixing two versions.
 - **Schannel instead of a bundled TLS library.** It uses the Windows certificate store and needs no C toolchain.
 - **JSON instead of a database.** The state is small, is replaced atomically and stays readable.
 
-## Interface
+## Window
 
-- The list renders only visible rows and positions them with `transform`, so reordering animates cheaply.
-- The current in the header is drawn on a canvas and stops completely when nothing is loading.
-- `--hue` is the only value that changes with the accent colour; every tint derives from it in OKLCH.
+`downdraft.exe --window` draws the window with [egui](https://github.com/emilk/egui) on Direct3D 12. The program in the background starts it and
+both exchange one JSON value per line (`crates/ui/src/protocol.rs`): requests and answers with a number, and events of the engine. Closing the window ends its process, so
+only a few megabytes stay in memory, and if it ever crashes, downloads go on. `Ask` lists everything the window can ask for, and
+`src-tauri/src/commands.rs` answers it.
+
+- Nothing is drawn while nothing changes. The list only lays out visible rows.
+- `island.rs` is the only part that moves, driven by a spring that gives the same result at every frame rate. Dialogs start from its
+  position. Values change once per second. Please keep other parts free of transitions.
+- `theme.rs` derives every colour from one hue in OKLCH. A test checks the contrast of all of them.
+- `assets/texts.tsv` holds all texts in English and German. Tests find missing ones, also in every view.
+- `demo.rs` fills the window with example data for tests and for the pictures in the README.
+- The graphics layer falls back to Windows' software renderer on computers without a suitable graphics card.
+
+The player is the exception. It is a small web window, because WebView2 brings decoders for the usual formats. It exists only while
+something is playing.
+
+## Playing while loading
+
+`Engine::play` returns an address on 127.0.0.1. Finished files are served from disk. Torrents load the pieces that are needed next first. HTTP
+downloads are served from the parts on disk, and gaps are fetched directly from the server, which needs range support. Streams are
+served as they grow. Usenet and yt-dlp have to finish first.
+
+## Search
+
+A source is Prowlarr, a Torznab or Newznab address, a feed, or a page with CSS selectors. Definitions of Prowlarr's indexers are not
+imported: they need its whole engine with logins and templates. Connecting Prowlarr itself brings all of them. Links of results can contain
+keys, so the engine keeps them and the window only sees numbers.
 
 ## Routes
 
@@ -75,16 +103,6 @@ there is never a listening socket. If a route cannot be set up the item fails wi
 `Engine::accept_terms` is the only way to record consent. Without it the engine itself refuses torrents and NZB files, also those
 meant for a cloud provider.
 
-## Window
-
-The window exists only while it is visible. Closing it ends WebView2 completely, and events for the page are kept until there is
-one again.
-
-## Island
-
-`Island.svelte` is the only part of the page that moves. It is a popover that changes its own size, so nothing else is laid out again, and
-dialogs start from its position (`motion.ts`). Values change once per second. Please keep other parts free of transitions.
-
 ## Browser link
 
 The browser starts `downdraft.exe` with the extension's id. That process reads one message from stdin and hands it to the app
@@ -95,3 +113,8 @@ sends anything, the app has to prove that it knows the secret; requests with an 
 
 `latest.json` in the newest release points to the installer and its signature. The app downloads it in the background and installs
 it when it quits, when you ask for it, or after 10 to 20 idle minutes without a window.
+
+## Releases
+
+The CI builds the installer once, installs it, uses it from Firefox and keeps it. A tag on the same commit makes `release.yml` sign and
+publish exactly that file. The extension has its own version and is only signed again when it has changed.

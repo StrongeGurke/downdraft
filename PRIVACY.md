@@ -6,7 +6,8 @@ about you.
 ## What stays on your PC
 
 Your list, settings and credentials are stored in `%LOCALAPPDATA%\io.github.strongegurke.downdraft`. Passwords, API keys and cookies are
-encrypted with your Windows account (DPAPI) and are never shown again in the app. You can have finished downloads removed from
+encrypted with your Windows account (DPAPI) and are never shown again in the app. That includes the keys of your search sources and the
+trackers you add. You can have finished downloads removed from
 the list after some days or on exit, and private downloads never stay in it.
 
 ## Whom Downdraft contacts
@@ -16,6 +17,9 @@ the list after some days or on exit, and private downloads never stay in it.
 | You download something | the servers, peers, trackers or news servers involved | – |
 | Every 12 hours | GitHub, to look for a new version | Settings, General, Update automatically |
 | You add a cloud account or storage | that provider, with your key | remove the account |
+| You search | only the sources you have added and turned on, see below | Settings, Search sources |
+| You allow logos of other sites (off at first) | the site the download comes from, along the same route | Settings, Appearance |
+| You add trackers of your own | those trackers | remove them |
 | You press **Test** for a connection | `check.torproject.org`, which answers with your visible address | – |
 | You load a video from a page | that site, through yt-dlp | – |
 | Every few days, if you use yt-dlp | GitHub, to update yt-dlp | uninstall yt-dlp |
@@ -24,10 +28,24 @@ the list after some days or on exit, and private downloads never stay in it.
 | You install a helper program | its publisher (The Tor Project, rclone, Proton; 7-Zip, yt-dlp, FFmpeg and Deno on GitHub) | – |
 
 Everyone you connect to sees your IP address, or that of your VPN, proxy or Tor. The privacy policies of those services apply.
-The window is drawn by Microsoft's WebView2 runtime, which is part of Windows and has settings of its own.
+The window is drawn by Downdraft itself. Only the video player uses Microsoft's WebView2 runtime, which is part of Windows and has
+settings of its own.
 
 If you choose a protected connection (VPN, proxy or Tor) and it is not available, downloads wait. They never fall back to the
 direct connection.
+
+## Search
+
+Downdraft comes without any source. A search goes to the sources you have added and to nobody else. Sources on this PC or in your home
+network are asked directly, all others along the route for torrents and Usenet. Keys are only sent to their own source, and outside of your
+home network only encrypted. Downdraft keeps no history of your searches. If you connect Prowlarr, its own settings decide how it reaches
+its indexers.
+
+## Logos and flags
+
+Logos of well-known sites and the table that knows the country of an address are part of the program. Nothing is asked for them, and the
+addresses of peers never leave your PC. If you allow other logos, only the site itself is asked, never a logo service, and the
+answer is kept for 60 days. Private downloads are left out.
 
 ## Virus scan
 
@@ -37,9 +55,10 @@ Microsoft.
 With a key of your own you can also ask VirusTotal. Normally only the SHA-256 checksum is sent. If you turn on uploading, unknown files
 up to 32 MB are sent as well, without their name, and VirusTotal shares them with its partners. Private downloads are never checked there.
 
-## Playing from the cloud
+## Playing
 
-The player in the app only talks to Downdraft on your PC, which fetches the data along your chosen route. Nothing is saved.
+The player only talks to Downdraft on your PC, which fetches the data along your chosen route. Nothing is saved except
+what you are downloading anyway.
 
 ## Browser extension
 

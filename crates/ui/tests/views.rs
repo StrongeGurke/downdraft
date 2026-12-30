@@ -2,7 +2,7 @@
 //! missing texts, crashes and fields that screen readers cannot name.
 
 use downdraft_ui::{app::App, demo, draw, protocol::Ask};
-use eframe::egui::{accesskit::Role, Event, Key};
+use eframe::egui::{self, accesskit::Role, Event, Key};
 use egui_kittest::{kittest::Queryable, Harness};
 use std::{cell::RefCell, rc::Rc};
 
@@ -64,4 +64,19 @@ fn settings_change_and_escape_closes() {
     h.key_press(Key::Escape);
     h.run_steps(60);
     assert!(h.query_by_label("Show countries of peers").is_none());
+}
+
+#[test]
+fn a_click_beside_a_dialog_does_not_cover_it() {
+    let (mut h, asked) = open("add", "en", [1120.0, 740.0]);
+    for pos in [egui::pos2(60.0, 500.0), egui::pos2(1100.0, 700.0)] {
+        h.event(Event::PointerMoved(pos));
+        for pressed in [true, false] {
+            h.event(Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+        }
+        h.run_steps(3);
+    }
+    h.get_by_role_and_label(Role::Button, "Download").click();
+    h.run_steps(4);
+    assert!(asked.borrow().iter().any(|a| matches!(a, Ask::Add { .. })));
 }

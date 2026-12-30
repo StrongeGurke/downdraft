@@ -1,14 +1,13 @@
 //! Example data for pictures and tests of the window, without an engine.
 
 use crate::{
-    app::{App, Dialog, Link, Live, Tone, View, HISTORY},
+    app::{App, Dialog, Inbox, Link, Live, Tone, View, HISTORY},
     protocol::{Ask, Line, Loaded, Request, Tool},
     search, settings, stats,
 };
 use downdraft_engine::*;
 use eframe::egui;
 use serde_json::json;
-use std::sync::mpsc;
 
 const MB: u64 = 1 << 20;
 
@@ -286,11 +285,12 @@ pub fn app(ctx: &egui::Context, view: &str, language: &str, theme: &str, asked: 
             ..Indexer::default()
         },
     ];
-    let (tx, rx) = mpsc::channel();
+    let rx = Inbox::default();
+    let tx = rx.clone();
     let settings = s.clone();
     let send = move |r: &Request| {
         asked.borrow_mut().push(r.ask.clone());
-        let _ = tx.send(Line::Answer(r.id, answer(&r.ask, &settings)));
+        tx.push(Line::Answer(r.id, answer(&r.ask, &settings)));
     };
     let mut app = App::new(ctx, Link::new(Box::new(send), rx));
     app.demo = true;

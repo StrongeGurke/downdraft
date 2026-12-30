@@ -21,13 +21,10 @@ pub mod text;
 mod theme;
 mod widgets;
 
-use app::{App, Link};
+use app::{App, Inbox, Link};
 use eframe::{egui, egui_wgpu};
 use protocol::{Ask, Line, Request};
-use std::{
-    io::{BufRead, BufWriter, Write},
-    sync::mpsc,
-};
+use std::io::{BufRead, BufWriter, Write};
 
 /// Draws everything. Also used for pictures and tests.
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
@@ -39,7 +36,6 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
         shell::show(app, ui);
         dialogs::show(app, &ctx);
         island::show(app, &ctx);
-        shell::drop_hint(app, &ctx);
     }
     shell::edges(&ctx);
     for f in std::mem::take(&mut app.later) {
@@ -96,7 +92,8 @@ impl eframe::App for Window {
 
 /// Runs until the window is closed.
 pub fn run() {
-    let (tx, rx) = mpsc::channel();
+    let rx = Inbox::default();
+    let tx = rx.clone();
     let mut out = BufWriter::new(std::io::stdout());
     let send = move |r: &Request| {
         // Without the program behind it there is nobody left to tell.
@@ -130,12 +127,12 @@ pub fn run() {
             for line in std::io::stdin().lock().lines() {
                 let Ok(line) = line else { break };
                 if let Ok(l) = serde_json::from_str::<Line>(&line) {
-                    let _ = tx.send(l);
+                    tx.push(l);
                     ctx.request_repaint();
                 }
             }
             // The program behind the window has ended.
-            let _ = tx.send(Line::Close);
+            tx.push(Line::Close);
             ctx.request_repaint();
         });
         let app = App::new(&cc.egui_ctx, Link::new(Box::new(send), rx));

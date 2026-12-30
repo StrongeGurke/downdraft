@@ -13,8 +13,8 @@ use eframe::egui;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, HashMap},
-    sync::mpsc::Receiver,
+    collections::{BTreeMap, HashMap, VecDeque},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -90,15 +90,47 @@ pub enum Then {
 pub type Later = Box<dyn FnOnce(&mut App)>;
 type Reply = Box<dyn FnOnce(&mut App, Result<Value, Failure>)>;
 
+/// What has arrived and waits for the next frame. A window that is covered draws
+/// none for hours, so newer progress replaces what nobody has seen.
+#[derive(Clone, Default)]
+pub struct Inbox(Arc<Mutex<VecDeque<Line>>>);
+
+impl Inbox {
+    pub fn push(&self, line: Line) {
+        let mut lines = self.0.lock().unwrap();
+        let kind = |l: &Line| match l {
+            Line::Engine(e) => match **e {
+                Event::Progress(_) => 1,
+                Event::Seeds(_) => 2,
+                _ => 0,
+            },
+            _ => 0,
+        };
+        if kind(&line) > 0 {
+            // Only as far back as nothing else has happened.
+            let old = lines.iter().rposition(|l| kind(l) == 0).map_or(0, |n| n + 1);
+            if let Some(same) = lines.range_mut(old..).find(|l| kind(l) == kind(&line)) {
+                *same = line;
+                return;
+            }
+        }
+        lines.push_back(line);
+    }
+
+    fn pop(&self) -> Option<Line> {
+        self.0.lock().unwrap().pop_front()
+    }
+}
+
 pub struct Link {
     pub send: Box<dyn FnMut(&Request)>,
-    pub lines: Receiver<Line>,
+    pub lines: Inbox,
     waiting: HashMap<u64, Reply>,
     next: u64,
 }
 
 impl Link {
-    pub fn new(send: Box<dyn FnMut(&Request)>, lines: Receiver<Line>) -> Self {
+    pub fn new(send: Box<dyn FnMut(&Request)>, lines: Inbox) -> Self {
         Self { send, lines, waiting: HashMap::new(), next: 0 }
     }
 }
@@ -304,7 +336,7 @@ impl App {
 
     /// Everything that has arrived since the last frame.
     pub fn receive(&mut self) {
-        while let Ok(line) = self.link.lines.try_recv() {
+        while let Some(line) = self.link.lines.pop() {
             match line {
                 Line::Answer(id, r) => {
                     if let Some(reply) = self.link.waiting.remove(&id) {
@@ -739,5 +771,27 @@ impl App {
 
     pub fn background(&self) -> [f32; 4] {
         self.th.bg.to_normalized_gamma_f32()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_covered_window_does_not_collect_progress() {
+        let inbox = Inbox::default();
+        let progress = || Line::Engine(Box::new(Event::Progress(Vec::new())));
+        let seeds = || Line::Engine(Box::new(Event::Seeds(Vec::new())));
+        for _ in 0..1000 {
+            inbox.push(progress());
+            inbox.push(seeds());
+        }
+        assert_eq!(inbox.0.lock().unwrap().len(), 2);
+        // The order of everything else stays as it is.
+        inbox.push(Line::Added);
+        inbox.push(progress());
+        assert_eq!(inbox.0.lock().unwrap().len(), 4);
+        assert!(matches!(inbox.0.lock().unwrap()[2], Line::Added));
     }
 }

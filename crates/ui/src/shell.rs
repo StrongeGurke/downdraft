@@ -543,16 +543,6 @@ fn files(app: &mut App, ui: &mut Ui, i: &Item) {
     });
 }
 
-/// Says what happens to a file that is being dragged over the window.
-pub fn drop_hint(app: &App, ctx: &egui::Context) {
-    if !ctx.input(|i| i.raw.hovered_files.is_empty()) {
-        let r = ctx.content_rect();
-        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("drop")));
-        p.rect_filled(r, 0.0, app.th.panel.gamma_multiply(0.92));
-        p.text(r.center(), egui::Align2::CENTER_CENTER, t("dropHere"), bold(22.0), app.th.text);
-    }
-}
-
 /// Shortcuts, pasted links and dropped files.
 pub fn input(app: &mut App, ctx: &egui::Context) {
     let dropped: Vec<_> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());

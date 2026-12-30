@@ -17,7 +17,12 @@ latest version receives fixes, and Downdraft installs it by itself.
   they know a random secret which changes with every start.
 - **Helper programs** have to match a checksum that is built into Downdraft. yt-dlp is the exception after that: it has to follow the
   sites, so it updates itself from its own releases and checks their checksums.
-- **Playing from the cloud** goes through a small server that only this PC can reach. Its addresses are random and contain no keys.
+- **The window** is a process of its own. It talks to the program over pipes that nobody else can open, and it learns the names of stored keys
+  but never their values.
+- **Search sources** get their key in a header where possible and never in plain text outside of your home network. Result links can
+  contain keys, so they stay in the engine. Answers have a size limit and only lead to web addresses, magnet links or files.
+- **Your input** is checked before it is stored: tracker addresses, sources and selectors.
+- **Playing** goes through a small server that only this PC can reach. Its addresses are random and contain no keys.
 
 The installer is not signed with a Windows code signing certificate, so SmartScreen may warn you. Compare it with
 `SHA256SUMS.txt` from the release if you want to be sure.

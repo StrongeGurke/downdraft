@@ -234,7 +234,7 @@ pub fn layer(place: &Place, ctx: &egui::Context, name: &str, title: &str, width:
     let Place { th, from, at } = *place;
     let screen = ctx.content_rect();
     let mut close = false;
-    egui::Area::new(Id::unique((name, "shade"))).order(Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
+    let shade = egui::Area::new(Id::unique((name, "shade"))).order(Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
         let (r, _) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
         ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha((130.0 * at.clamp(0.0, 1.0)) as u8));
     });
@@ -271,6 +271,9 @@ pub fn layer(place: &Place, ctx: &egui::Context, name: &str, title: &str, width:
             add(ui);
         });
     });
+    // A click brings an area to the front, but the shade belongs below.
+    ctx.move_to_top(shade.response.layer_id);
+    ctx.move_to_top(out.response.layer_id);
     // Seen from the island it is small and far up.
     let s = 0.35 + 0.65 * at;
     let c = out.response.rect.center();
