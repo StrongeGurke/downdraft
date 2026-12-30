@@ -18,5 +18,5 @@ Release notes of each version are in [docs/releases](docs/releases).
 
 ### Changed
 
-- Copied links are no longer offered unless you turn that on.
+- New installations no longer offer copied links unless you turn that on.
 - Private tabs are not searched for media by the extension.
