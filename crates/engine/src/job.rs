@@ -6,7 +6,9 @@ use crate::{
     net::Router,
     providers, scan,
     segments::SegmentTable,
-    storage, torrent, usenet, video, Engine, Error, Result,
+    storage,
+    stream::Upstream,
+    torrent, usenet, video, Engine, Error, Result,
 };
 use reqwest::{Client, Response};
 use std::{
@@ -14,7 +16,7 @@ use std::{
     future::Future,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed},
         Arc, Mutex, Weak,
     },
     time::{Duration, Instant},
@@ -27,7 +29,6 @@ const WRITE_BUFFER: usize = 256 * 1024;
 const FLUSH_INTERVAL: Duration = Duration::from_millis(400);
 
 /// State shared between a running job and the engine.
-#[derive(Debug)]
 pub struct Live {
     pub table: Mutex<SegmentTable>,
     /// Bytes that came in over the network, for speed measurement.
@@ -46,6 +47,12 @@ pub struct Live {
     /// Progress per file of a bundle.
     pub files: Mutex<Vec<u64>>,
     stage: Mutex<(Stage, Option<u8>)>,
+    /// The running torrent, for its peers and for playing from it.
+    pub torrent: Mutex<Option<Arc<librqbit::ManagedTorrent>>>,
+    /// How the running download reaches its server.
+    pub origin: Mutex<Option<Arc<Upstream>>>,
+    /// The job has ended, whoever reads along can stop.
+    pub over: AtomicBool,
 }
 
 impl Live {
@@ -63,6 +70,9 @@ impl Live {
             remote_speed: AtomicU64::new(0),
             files: Mutex::default(),
             stage: Mutex::default(),
+            torrent: Mutex::default(),
+            origin: Mutex::default(),
+            over: AtomicBool::new(false),
         }
     }
 
@@ -423,6 +433,10 @@ async fn run_http(ctx: &Arc<Ctx>, item: &Item) -> Result<PathBuf> {
 
     let file = Arc::new(file::open_part(&part, total, !resume)?);
     let workers = if resumable { ctx.connections.max(1) } else { 1 };
+    if resumable && total.is_some() {
+        let origin = Upstream { client: ctx.client.clone(), spec: ctx.spec.clone(), url: resp.url().clone() };
+        *ctx.live.origin.lock().unwrap() = Some(Arc::new(origin));
+    }
     let shared = Arc::new(Shared { url: resp.url().clone(), ctx: ctx.clone(), file, total, resumable });
     shared.ctx.live.connections.store(workers, Relaxed);
 

@@ -7,9 +7,9 @@ use super::{bps, network, storage, Network, Torrent};
 use crate::{
     model::{Item, Route, SeedMode, SeedRule, Settings},
     net::Router,
-    Error, Result,
+    trackers, Error, Result,
 };
-use librqbit::{AddTorrent, AddTorrentOptions};
+use librqbit::{AddTorrent, AddTorrentOptions, ManagedTorrent};
 use std::{
     path::PathBuf,
     sync::{
@@ -21,7 +21,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Live {
     pub uploaded: AtomicU64,
     pub speed: AtomicU64,
@@ -29,6 +29,7 @@ pub struct Live {
     pub millis: AtomicU64,
     /// Bytes per second for this torrent, 0 is unlimited.
     pub limit: AtomicU64,
+    pub torrent: std::sync::Mutex<Option<Arc<ManagedTorrent>>>,
 }
 
 pub struct Job {
@@ -39,6 +40,8 @@ pub struct Job {
     pub route: Route,
     pub live: Arc<Live>,
     pub cancel: CancellationToken,
+    /// Trackers the user has added for all torrents.
+    pub trackers: Vec<String>,
 }
 
 /// The rule for a torrent: its own, that of its site, or the general one.
@@ -68,6 +71,7 @@ pub fn done(rule: &SeedRule, size: u64, uploaded: u64, millis: u64) -> bool {
 pub async fn run(job: &Job) -> Result<()> {
     let bytes = std::fs::read(&job.source).map_err(|_| Error::NotFound)?;
     let torrent = Torrent::parse(&bytes)?;
+    let all = trackers::join(&torrent.trackers, torrent.private, &job.item.secrets.trackers, &job.trackers);
     let rule = rule(&job.settings, &job.item, &torrent.trackers);
     let path = job.item.path();
     let size = job.item.total.unwrap_or(0);
@@ -84,7 +88,7 @@ pub async fn run(job: &Job) -> Result<()> {
         overwrite: true,
         output_folder: Some(root.to_string_lossy().into_owned()),
         storage_factory: Some(storage::read_only(root, names)),
-        trackers: Some(net.trackers(&torrent.trackers).await),
+        trackers: Some(net.trackers(&all).await),
         ..Default::default()
     };
     let handle = net
@@ -94,6 +98,7 @@ pub async fn run(job: &Job) -> Result<()> {
         .map_err(network)?
         .into_handle()
         .ok_or(Error::Invalid("the torrent could not be started"))?;
+    *job.live.torrent.lock().unwrap() = Some(handle.clone());
     let (sent, spent) = (job.item.uploaded, job.item.seeded_ms);
     let start = Instant::now();
     let result = loop {
@@ -124,6 +129,7 @@ pub async fn run(job: &Job) -> Result<()> {
             break Ok(());
         }
     };
+    *job.live.torrent.lock().unwrap() = None;
     let _ = net.session.delete(handle.id().into(), false).await;
     net.session.stop().await;
     result

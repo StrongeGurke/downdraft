@@ -20,6 +20,12 @@ pub struct Torrent {
     /// All files are selected; padding is not.
     pub files: Vec<FileEntry>,
     pub trackers: Vec<String>,
+    pub private: bool,
+    pub pieces: u32,
+    pub piece_size: u32,
+    pub comment: String,
+    pub created_by: String,
+    pub created: Option<i64>,
     /// The bencoded `info` dictionary, byte for byte.
     info: Vec<u8>,
 }
@@ -31,6 +37,14 @@ impl Torrent {
         let info = meta.info.raw_bytes.as_ref().to_vec();
         let hash = meta.info_hash.as_string();
         let trackers = meta.iter_announce().filter_map(|t| std::str::from_utf8(t.as_ref()).ok()).map(str::to_owned).collect();
+        let text = |t: Option<&[u8]>| -> String {
+            String::from_utf8_lossy(t.unwrap_or_default()).chars().filter(|c| !c.is_control()).take(500).collect()
+        };
+        let (comment, created_by) =
+            (text(meta.comment.as_ref().map(|c| c.as_ref())), text(meta.created_by.as_ref().map(|c| c.as_ref())));
+        let created = meta.creation_date.and_then(|d| i64::try_from(d).ok());
+        let (private, piece_size) = (meta.info.data.private, meta.info.data.piece_length);
+        let pieces = (meta.info.data.pieces.as_ref().len() / 20) as u32;
         let valid = meta.info.data.validate().map_err(|_| bad())?;
         let name = crate::file::sanitize(&valid.name_or_else(|| hash.clone()));
         let mut files: Vec<FileEntry> = valid
@@ -47,7 +61,7 @@ impl Torrent {
             return Err(Error::Invalid("the torrent contains too many files"));
         }
         bundle::unique_paths(&mut files);
-        Ok(Self { name, hash, files, trackers, info })
+        Ok(Self { name, hash, files, trackers, private, pieces, piece_size, comment, created_by, created, info })
     }
 
     /// The same torrent with other trackers. The info hash does not change.
@@ -131,9 +145,16 @@ pub mod tests {
         info.extend(format!("12:piece lengthi{PIECE}e6:pieces").bytes());
         info.extend(s(&pieces));
         info.push(b'e');
-        Torrent { name: String::new(), hash: String::new(), files: vec![], trackers: vec![], info }
-            .with_trackers(trackers)
-            .unwrap()
+        let mut out = b"d8:announce".to_vec();
+        out.extend(s(trackers.first().map_or("", String::as_str).as_bytes()));
+        out.extend(b"13:announce-listl");
+        trackers.iter().for_each(|t| out.extend([b"l".to_vec(), s(t.as_bytes()), b"e".to_vec()].concat()));
+        out.extend(b"e7:comment");
+        out.extend(s(b"See https://www.example.org/t/1"));
+        out.extend(b"4:info");
+        out.extend(info);
+        out.push(b'e');
+        out
     }
 
     #[test]
@@ -143,6 +164,7 @@ pub mod tests {
         let t = Torrent::parse(&bytes).unwrap();
         assert_eq!((t.name.as_str(), t.trackers.as_slice()), ("Name", &old[..]));
         assert_eq!(t.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["a.txt", "d/b.txt"]);
+        assert_eq!((t.comment.as_str(), t.private, t.pieces), ("See https://www.example.org/t/1", false, 1));
         let bare = Torrent::parse(&t.with_trackers(&[]).unwrap()).unwrap();
         assert!(bare.trackers.is_empty());
         assert_eq!(bare.hash, t.hash);

@@ -122,6 +122,162 @@ pub struct SeedSite {
     pub rule: SeedRule,
 }
 
+/// Where logos of sites come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Logos {
+    /// Only those that are part of the program.
+    #[default]
+    Offline,
+    /// Also from sites the download itself comes from.
+    Contacted,
+    /// Also from the sites of torrents.
+    All,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IndexerKind {
+    #[default]
+    Prowlarr,
+    Torznab,
+    Newznab,
+    Web,
+}
+
+/// A source for the search. Its key is kept in the vault.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Indexer {
+    pub id: String,
+    pub name: String,
+    pub kind: IndexerKind,
+    pub url: String,
+    pub enabled: bool,
+    pub web: WebRules,
+}
+
+/// How to read the results of a site, as CSS selectors with an optional
+/// `@attribute`. Without `rows` the site has to answer with a feed.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct WebRules {
+    pub rows: String,
+    pub title: String,
+    pub link: String,
+    pub size: String,
+    pub seeders: String,
+    pub leechers: String,
+    pub date: String,
+    pub usenet: bool,
+}
+
+/// What is known about a download. All of it comes from answers that were
+/// needed anyway.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Info {
+    /// Host whose logo stands for the source.
+    pub site: String,
+    pub content_type: String,
+    pub server: String,
+    pub modified: String,
+    pub author: String,
+    /// Seconds.
+    pub duration: Option<u64>,
+    pub published: String,
+    pub description: String,
+    pub created_by: String,
+    pub hash: String,
+    pub pieces: Option<u32>,
+    pub piece_size: Option<u32>,
+    pub private: bool,
+    pub trackers: u32,
+}
+
+/// Numbers that are collected while a download runs.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Stats {
+    pub started_at: Option<i64>,
+    pub active_ms: u64,
+    /// Received over the network, with everything that was needed twice.
+    pub received: u64,
+    pub peak: u64,
+    pub most_connections: u32,
+    pub starts: u32,
+    /// Average speed for equal spans of time, oldest first.
+    pub history: Vec<u32>,
+    /// Length of such a span in seconds.
+    pub step: u32,
+    #[serde(skip)]
+    pending: (u64, u32),
+}
+
+impl Stats {
+    const POINTS: usize = 240;
+
+    /// Adds one second. When the list is full every two values become one, so
+    /// it always covers the whole download.
+    pub fn second(&mut self, bytes: u64, speed: u64, connections: u32) {
+        self.active_ms += 1000;
+        self.received += bytes;
+        self.peak = self.peak.max(speed);
+        self.most_connections = self.most_connections.max(connections);
+        self.step = self.step.max(1);
+        self.pending.0 += bytes;
+        self.pending.1 += 1;
+        if self.pending.1 < self.step {
+            return;
+        }
+        // In KiB per second, which fits 32 bits.
+        let average = self.pending.0 / u64::from(self.pending.1) / 1024;
+        self.pending = (0, 0);
+        self.history.push(average.min(u32::MAX.into()) as u32);
+        if self.history.len() >= Self::POINTS {
+            self.history =
+                self.history.chunks(2).map(|c| (c.iter().map(|&n| u64::from(n)).sum::<u64>() / c.len() as u64) as u32).collect();
+            self.step *= 2;
+        }
+    }
+
+    pub fn average(&self) -> u64 {
+        (self.received * 1000).checked_div(self.active_ms).unwrap_or(0)
+    }
+}
+
+/// A participant of a torrent.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Peer {
+    pub address: String,
+    /// Two letters, looked up on this computer.
+    pub country: String,
+    pub client: String,
+    pub connection: String,
+    pub down: u64,
+    pub up: u64,
+    pub pieces: u32,
+    pub errors: u32,
+}
+
+/// Details of a running download for the statistics.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Detail {
+    pub peers: Vec<Peer>,
+    pub known_peers: u32,
+    pub connecting: u32,
+    pub dead: u32,
+    pub pieces_done: u64,
+    pub piece_ms: Option<u64>,
+    /// Hosts only, because addresses can contain passkeys.
+    pub trackers: Vec<String>,
+    /// The server that finally delivers.
+    pub server: String,
+    pub waiting_retry: bool,
+}
+
 /// Wishes for videos from web pages.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -228,6 +384,8 @@ pub struct Secrets {
     pub password: String,
     pub cookie: String,
     pub headers: Vec<(String, String)>,
+    /// Trackers the user has added to this torrent.
+    pub trackers: Vec<String>,
 }
 
 impl Secrets {
@@ -295,6 +453,8 @@ pub struct Item {
     pub seeded_ms: u64,
     /// Overrides the rules from the settings.
     pub seed_rule: Option<SeedRule>,
+    pub info: Info,
+    pub stats: Stats,
     pub video: Option<VideoOptions>,
     /// The local copy is gone because it was moved to a cloud storage.
     pub moved: bool,
@@ -336,6 +496,7 @@ impl Item {
         self.report = None;
         self.seeding = false;
         self.seeded_ms = 0;
+        self.stats = Stats::default();
         self.moved = false;
         self.files.iter_mut().for_each(|f| f.done = 0);
         self.error = None;
@@ -464,6 +625,8 @@ pub struct TorrentSettings {
     pub seed_sites: Vec<SeedSite>,
     /// Torrents that are shared at the same time.
     pub max_seeding: usize,
+    /// Show the countries of peers.
+    pub flags: bool,
 }
 
 impl Default for TorrentSettings {
@@ -476,6 +639,7 @@ impl Default for TorrentSettings {
             seed: SeedRule::default(),
             seed_sites: Vec::new(),
             max_seeding: 5,
+            flags: true,
         }
     }
 }
@@ -589,7 +753,7 @@ pub struct Consent {
 }
 
 /// Raise when the meaning of the disclaimer changes, so it is shown again.
-pub const CONSENT_VERSION: u32 = 1;
+pub const CONSENT_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -618,6 +782,8 @@ pub struct Settings {
     pub usenet: UsenetSettings,
     pub accounts: Vec<Account>,
     pub destinations: Vec<Destination>,
+    pub indexers: Vec<Indexer>,
+    pub logos: Logos,
     pub scan: ScanMode,
     /// VirusTotal, needs a key.
     pub reputation: Reputation,
@@ -638,7 +804,6 @@ pub struct Settings {
     pub accent: String,
     /// `full`, `reduced` or `off`.
     pub effects: String,
-    pub mascot: bool,
     pub language: String,
     pub browser_integration: bool,
     /// Ask before starting downloads that were caught by the browser extension.
@@ -705,6 +870,8 @@ impl Default for Settings {
             usenet: UsenetSettings::default(),
             accounts: Vec::new(),
             destinations: Vec::new(),
+            indexers: Vec::new(),
+            logos: Logos::Offline,
             scan: ScanMode::Selected,
             reputation: Reputation::Off,
             video: VideoOptions::default(),
@@ -720,7 +887,6 @@ impl Default for Settings {
             theme: "dark".into(),
             accent: "leaf".into(),
             effects: "full".into(),
-            mascot: true,
             language: "en".into(),
             browser_integration: true,
             confirm_browser: true,
@@ -776,7 +942,7 @@ pub fn migrate(v: &mut serde_json::Value) {
 }
 
 /// Reasons to think twice before opening a file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Risk {
     /// Can run code.
@@ -849,7 +1015,7 @@ impl Settings {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Progress {
     pub id: Id,
@@ -869,7 +1035,7 @@ pub struct Progress {
     pub files: Vec<u64>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SeedProgress {
     pub id: Id,
@@ -878,7 +1044,7 @@ pub struct SeedProgress {
     pub peers: u32,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "camelCase")]
 pub enum Event {
     Item(Box<Item>),
@@ -910,6 +1076,16 @@ pub enum Event {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn statistics_cover_any_length() {
+        let mut s = Stats::default();
+        for i in 0..5000u64 {
+            s.second(1024 * 100, i, 3);
+        }
+        assert!(s.history.len() < 240 && s.history.iter().all(|&n| n == 100), "{:?}", s.history.len());
+        assert_eq!((s.active_ms, s.average(), s.peak, s.step), (5_000_000, 102_400, 4999, 32));
+    }
 
     #[test]
     fn recognizes_risky_files() {

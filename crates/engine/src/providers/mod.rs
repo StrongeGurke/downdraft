@@ -96,8 +96,8 @@ pub fn provider(id: &str) -> Result<&'static Provider> {
     PROVIDERS.iter().find(|p| p.id == id).ok_or(Error::Invalid("unknown provider"))
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct AccountInfo {
     pub user: String,
     pub plan: String,
@@ -115,8 +115,8 @@ pub enum Order {
     Link(String),
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct RemoteFile {
     pub path: String,
     pub size: u64,
@@ -124,8 +124,8 @@ pub struct RemoteFile {
 }
 
 /// An entry in the cloud.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Remote {
     pub id: String,
     pub name: String,
@@ -172,8 +172,8 @@ pub struct Direct {
 }
 
 /// Sign-in in the browser with a short code.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct SignIn {
     pub device_code: String,
     pub code: String,

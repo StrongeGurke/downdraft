@@ -217,6 +217,58 @@ async fn proxies_carry_everything_or_nothing_happens() {
     assert!(seen.len() > s.announces.load(SeqCst), "the tracker was asked directly");
 }
 
+/// The torrent itself knows no tracker here, only the user does.
+#[tokio::test(flavor = "multi_thread")]
+async fn own_trackers_peers_and_playing() {
+    let data = sample(9_000_000);
+    let s = swarm("film.mp4", &[("", data.clone())]).await;
+    let d = tempfile::tempdir().unwrap();
+    let e = engine(d.path());
+    let hash = s.magnet.split("btih:").nth(1).unwrap().split('&').next().unwrap();
+    let tracker =
+        percent_encoding::percent_decode_str(s.magnet.split("&tr=").nth(1).unwrap()).decode_utf8().unwrap().into_owned();
+    assert!(e.set_trackers(None, &["nonsense".into()]).is_err());
+    let mut x = e.settings();
+    // Slow enough to have a look at it.
+    (x.limit_enabled, x.speed_limit) = (true, 1_500_000);
+    e.set_settings(x).unwrap();
+    let bare = Torrentless::strip(&s.torrent);
+    let id = e.add(vec![NewDownload { source: Some(STANDARD.encode(bare)), ..Default::default() }], true).unwrap()[0];
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!((e.item(id).unwrap().downloaded, s.announces.load(SeqCst)), (0, 0));
+    assert_eq!(e.set_trackers(Some(id), &[tracker.clone(), tracker.clone()]).unwrap(), std::slice::from_ref(&tracker));
+    wait(&e, id, "data through the added tracker", |i| i.downloaded > 0).await;
+
+    let detail = e.detail(id).unwrap();
+    assert_eq!(detail.trackers, ["http://127.0.0.1"], "only hosts are shown");
+    assert_eq!((detail.peers.len(), detail.peers[0].country.as_str()), (1, ""));
+    assert_eq!(e.item(id).unwrap().info.hash, hash);
+    let film = e.play(id, None).await.unwrap();
+    let r =
+        reqwest::Client::builder().no_proxy().build().unwrap().get(film).header("Range", "bytes=-50000").send().await.unwrap();
+    assert!(r.bytes().await.unwrap() == data[data.len() - 50_000..], "the end is loaded out of order");
+    assert_eq!(e.item(id).unwrap().status, Status::Active);
+
+    // Passkeys in added trackers are never readable on the disk.
+    e.set_trackers(Some(id), &["https://t.example/PASSKEY/announce".into()]).unwrap();
+    e.set_trackers(None, &["https://t.example/GENERAL/announce".into()]).unwrap();
+    e.shutdown().await.unwrap();
+    let text = std::fs::read_to_string(d.path().join("state.json")).unwrap();
+    assert!(!text.contains("PASSKEY") && !text.contains("GENERAL"));
+    drop(e);
+    let e = Engine::start(d.path().join("state.json"), d.path().join("dl")).unwrap();
+    assert_eq!((e.trackers().len(), e.trackers_of(id).unwrap().len()), (1, 1));
+}
+
+struct Torrentless;
+impl Torrentless {
+    /// The same torrent without any tracker.
+    fn strip(bytes: &[u8]) -> Vec<u8> {
+        let at = bytes.windows(6).position(|w| w == b"4:info").unwrap();
+        [b"d".as_slice(), &bytes[at..]].concat()
+    }
+}
+
 /// A finished torrent is passed on, survives a restart and stops at its goal.
 #[tokio::test(flavor = "multi_thread")]
 async fn shares_what_is_finished() {

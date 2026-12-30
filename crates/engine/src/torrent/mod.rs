@@ -11,7 +11,7 @@ use crate::{
     job::Ctx,
     model::{Item, Route, Stage, TorrentSettings},
     net::Router,
-    Error, Result,
+    trackers, Error, Result,
 };
 use librqbit::{
     limits::LimitsConfig, AddTorrent, AddTorrentOptions, AddTorrentResponse, ConnectionOptions, DhtSessionConfig, Session,
@@ -159,6 +159,9 @@ pub async fn run(ctx: &Ctx, item: &Item) -> Result<PathBuf> {
         }
     };
     let torrent = Torrent::parse(&bytes)?;
+    let engine = ctx.engine()?;
+    engine.learn(item.id, &torrent);
+    let all = trackers::join(&torrent.trackers, torrent.private, &item.secrets.trackers, &engine.trackers());
     let (root, files) = ctx.engine()?.apply_bundle(item.id, &torrent.name, torrent.files.clone())?;
     let _ = ctx.engine()?.save(false).await;
     let selected: Vec<usize> = files.iter().enumerate().filter(|(_, f)| f.selected).map(|(i, _)| i).collect();
@@ -174,7 +177,7 @@ pub async fn run(ctx: &Ctx, item: &Item) -> Result<PathBuf> {
         initial_peers: Some(peers).filter(|p| !p.is_empty()),
         ratelimits: LimitsConfig { upload_bps: bps(settings.upload_limit), download_bps: None },
         storage_factory: Some(storage::factory(root.clone(), &files)),
-        trackers: Some(net.trackers(&torrent.trackers).await),
+        trackers: Some(net.trackers(&all).await),
         ..Default::default()
     };
     let mut limit = ctx.live.allowance();
@@ -188,6 +191,7 @@ pub async fn run(ctx: &Ctx, item: &Item) -> Result<PathBuf> {
         .into_handle()
         .ok_or(Error::Invalid("the torrent could not be started"))?;
 
+    *ctx.live.torrent.lock().unwrap() = Some(handle.clone());
     let mut last_down = 0;
     let result = loop {
         if ctx.cancellable(tokio::time::sleep(Duration::from_millis(300))).await.is_err() {
@@ -221,6 +225,7 @@ pub async fn run(ctx: &Ctx, item: &Item) -> Result<PathBuf> {
         }
     };
     // Closes the files before anyone moves or deletes them.
+    *ctx.live.torrent.lock().unwrap() = None;
     let _ = net.session.delete(handle.id().into(), false).await;
     net.session.stop().await;
     drop(handle);

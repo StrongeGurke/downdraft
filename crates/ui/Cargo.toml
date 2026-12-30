@@ -1,0 +1,13 @@
+[package]
+name = "downdraft-ui"
+description = "Native window of Downdraft"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["wgpu_no_default_features", "accesskit", "clipboard", "system_fonts"] }
+egui_extras = { version = "0.38", default-features = false, features = ["svg"] }
+wgpu = { version = "*", default-features = false, features = ["dx12", "wgsl"] }

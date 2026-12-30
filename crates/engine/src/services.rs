@@ -9,7 +9,7 @@ use crate::{
     net,
     providers::{self, AccountInfo, Api, Feed, Remote, RemoteFile, SignIn},
     reputation::Checker,
-    scan,
+    scan, search,
     storage::{self, Tools},
     stream, torrent, usenet, Component, Error, Result,
 };
@@ -34,7 +34,7 @@ pub struct ComponentState {
 }
 
 /// What the player asks for.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct StreamWish {
     pub audio: Option<u32>,
@@ -45,8 +45,8 @@ pub struct StreamWish {
     pub original: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct StreamInfo {
     pub url: String,
     pub playlist: bool,
@@ -56,8 +56,8 @@ pub struct StreamInfo {
 }
 
 /// How the outside world sees a route.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct RouteCheck {
     pub ip: String,
     pub tor: bool,
@@ -73,7 +73,7 @@ impl Engine {
     /// Stores a key or password. An empty value removes it. There is no way
     /// to read it back from outside.
     pub fn set_secret(&self, key: &str, value: &str) -> Result<()> {
-        if !["account:", "news:", "storage:", "service:"].iter().any(|p| key.starts_with(p)) || key.len() > 200 {
+        if !["account:", "news:", "storage:", "service:", "indexer:"].iter().any(|p| key.starts_with(p)) || key.len() > 200 {
             return Err(Error::Invalid("unknown kind of secret"));
         }
         let mut i = self.lock();
@@ -379,12 +379,69 @@ impl Engine {
         let playlist = found.url.path().ends_with(".m3u8");
         let streams = self.streams.get_or_try_init(stream::Streams::start).await?;
         Ok(StreamInfo {
-            url: streams.open(client, found.url),
+            url: streams.open(stream::Kind::Web(client, found.url)),
             playlist,
             original: wish.original,
             audios: found.audios,
             subtitles: found.subtitles,
         })
+    }
+
+    // ---- search -------------------------------------------------------------
+
+    async fn indexer(&self, id: &str) -> Result<(search::Clients, Indexer, String)> {
+        let settings = self.settings();
+        if !settings.consented() {
+            return Err(Error::Consent);
+        }
+        let i = settings.indexers.into_iter().find(|i| i.id == id).ok_or(Error::NotFound)?;
+        let direct = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build()?;
+        // Without the chosen route only sources at home can be asked.
+        let routed = self.client_for(settings.p2p_route, "search").await.ok();
+        let key = self.secret(&format!("indexer:{id}")).unwrap_or_default();
+        Ok((search::Clients { direct, routed, agent: settings.user_agent }, i, key))
+    }
+
+    /// Asks one source. Nothing about the search is stored.
+    pub async fn search(&self, indexer: &str, query: &str, topic: search::Topic) -> Result<Vec<search::Release>> {
+        let query = query.trim();
+        if query.is_empty() || query.len() > 300 {
+            return Err(Error::Invalid("the search term is empty or too long"));
+        }
+        let (clients, i, key) = self.indexer(indexer).await?;
+        let _tor = (self.settings().p2p_route == Route::Tor).then(|| self.keep_tor());
+        let mut found = search::search(&clients, &i, &key, query, topic).await?;
+        let mut kept = self.found.lock().unwrap();
+        for r in &mut found {
+            let id = kept.last().map_or(1, |k| k.0 + 1);
+            kept.push((id, std::mem::replace(&mut r.link, id.to_string())));
+        }
+        // The results of the last few searches stay usable.
+        let old = kept.len().saturating_sub(5000);
+        kept.drain(..old);
+        Ok(found)
+    }
+
+    pub async fn test_indexer(&self, indexer: &str) -> Result<Vec<String>> {
+        let (clients, i, key) = self.indexer(indexer).await?;
+        search::test(&clients, &i, &key).await
+    }
+
+    /// Loads the torrent or NZB of a result, ready to be added.
+    pub async fn grab(&self, indexer: &str, release: &search::Release) -> Result<crate::NewDownload> {
+        let id: u64 = release.link.parse().map_err(|_| Error::NotFound)?;
+        let link = self.found.lock().unwrap().iter().find(|f| f.0 == id).map(|f| f.1.clone()).ok_or(Error::NotFound)?;
+        let (clients, _, _) = self.indexer(indexer).await?;
+        let mut new = crate::NewDownload { site: release.page.clone(), ..Default::default() };
+        match clients.load(&link).await? {
+            search::Loaded::Magnet(m) => new.url = m,
+            search::Loaded::File(bytes) => {
+                torrent::inspect(&bytes).ok_or(Error::Provider("the source did not deliver a torrent or NZB file".into()))?;
+                new.source = Some(STANDARD.encode(bytes));
+                new.file_name = Some(crate::file::sanitize(&release.title));
+            }
+        }
+        Ok(new)
     }
 
     // ---- VirusTotal --------------------------------------------------------

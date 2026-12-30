@@ -190,6 +190,40 @@ async fn nothing_is_sent_when_the_chosen_way_is_missing() {
     assert!(seen.is_empty(), "leaked: {seen:?}");
 }
 
+async fn part(url: &str, range: &str) -> Vec<u8> {
+    let r = reqwest::Client::builder().no_proxy().build().unwrap().get(url).header("Range", range).send().await.unwrap();
+    assert_eq!(r.status().as_u16(), 206);
+    r.bytes().await.unwrap().to_vec()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plays_while_it_is_still_loading() {
+    let (s, _d, e) = setup().await;
+    let data = sample(16 * MB);
+    let mut page = Page::new(data.clone());
+    page.delay = Duration::from_millis(25);
+    let id = e.add(vec![NewDownload { connections: Some(2), ..url(&s.put("/film.mp4", page)) }], true).unwrap()[0];
+    wait(&e, id, "progress", |i| i.downloaded > MB as u64).await;
+    let film = e.play(id, None).await.unwrap();
+    // The end first, as players do, then a jump into the middle.
+    let tail = part(&film, "bytes=-100000").await;
+    assert!(tail == data[data.len() - 100_000..]);
+    let from = 7 * MB + 123;
+    assert!(part(&film, &format!("bytes={from}-{}", from + 3 * MB - 1)).await == data[from..from + 3 * MB]);
+    assert!(e.item(id).unwrap().status == Status::Active, "the test server was too fast");
+    assert_file(&finished(&e, id).await, &data);
+    let item = e.item(id).unwrap();
+    assert!(item.stats.received >= data.len() as u64 / 2 && item.stats.starts == 1 && item.info.site == "127.0.0.1", "{item:?}");
+    assert!(part(&e.play(id, None).await.unwrap(), "bytes=0-9").await == data[..10]);
+
+    // Without ranges nobody can jump, and the reason is told.
+    let mut page = Page::new(sample(4 * MB));
+    (page.ranges, page.delay) = (false, Duration::from_millis(40));
+    let id = e.add(vec![url(&s.put("/b.mp4", page))], true).unwrap()[0];
+    wait(&e, id, "start", |i| i.downloaded > 0).await;
+    assert_eq!(e.play(id, None).await.unwrap_err().code(), "invalid");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn detects_a_changed_file_and_restarts() {
     let (s, _d, e) = setup().await;
