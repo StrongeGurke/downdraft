@@ -245,6 +245,7 @@ fn answer(ask: &Ask, settings: &Settings) -> Result<serde_json::Value, Failure> 
         })),
         Ask::Logo { .. } => ok(json!(null)),
         Ask::History => ok(json!(records())),
+        Ask::DiskSpace => ok(json!([412_000 * MB, 953_000 * MB])),
         Ask::Summary { .. } => ok(json!(downdraft_engine::Summary {
             completed: 42,
             failed: 3,
@@ -334,6 +335,7 @@ pub fn app(ctx: &egui::Context, view: &str, language: &str, theme: &str, asked: 
         "stats-http" => app.open(Dialog::Stats(Box::new(stats::State::new(2)))),
         "add" => app.open_add(vec!["magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&dn=Example".into()]),
         "cloud" => app.view = View::Cloud("a1".into()),
+        "cloud-all" => app.view = View::Cloud(String::new()),
         "search" => {
             app.view = View::Search;
             app.search.query = "debian".into();
@@ -369,7 +371,7 @@ pub fn app(ctx: &egui::Context, view: &str, language: &str, theme: &str, asked: 
 }
 
 /// All views that can be shown.
-pub const VIEWS: [&str; 32] = [
+pub const VIEWS: [&str; 33] = [
     "main",
     "details",
     "island",
@@ -379,6 +381,7 @@ pub const VIEWS: [&str; 32] = [
     "stats-http",
     "add",
     "cloud",
+    "cloud-all",
     "search",
     "search-empty",
     "consent",

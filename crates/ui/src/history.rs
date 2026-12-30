@@ -26,6 +26,8 @@ pub struct State {
     /// 0 all, 1 successful, 2 failed.
     only: u8,
     asked: bool,
+    /// Free and total bytes of the download drive.
+    disk: Option<(u64, u64)>,
 }
 
 impl State {
@@ -50,6 +52,7 @@ fn with(app: &mut App, f: impl FnOnce(&mut State)) {
 }
 
 fn load(app: &mut App, days: u32) {
+    app.ask(Ask::DiskSpace, |app, v: Option<(u64, u64)>| with(app, |s| s.disk = v));
     app.ask(Ask::Summary { since: since(days) }, |app, v: Summary| with(app, |s| s.summary = v));
     app.ask(Ask::History, |app, mut v: Vec<Record>| {
         v.sort_by_key(|r| std::cmp::Reverse(r.at));
@@ -176,6 +179,7 @@ fn overview(app: &App, ui: &mut Ui, s: &State) {
         ui.painter().rect_filled(r, 10.0, th.bg);
         widgets::graph(ui, r.shrink(8.0), bars, bars.len(), &[], th.accent, th.accent);
     }
+    disk(app, ui, s);
     if s.summary.completed + s.summary.failed == 0 {
         return widgets::hint(ui, th, t("historyEmpty"));
     }
@@ -191,6 +195,33 @@ fn overview(app: &App, ui: &mut Ui, s: &State) {
             totals(app, ui, t("byQueue"), &s.summary.queues, &queue);
         },
     );
+}
+
+/// The drive downloads go to, and what finished ones take up by type.
+fn disk(app: &App, ui: &mut Ui, s: &State) {
+    let th = &app.th;
+    let mut by_type: Vec<Total> = Vec::new();
+    for i in app.items.values().filter(|i| i.status == downdraft_engine::Status::Completed && !i.moved) {
+        let bytes = i.total.unwrap_or(i.downloaded);
+        // Cloud jobs leave nothing here.
+        if i.kind == downdraft_engine::Kind::Remote || bytes == 0 {
+            continue;
+        }
+        match by_type.iter_mut().find(|t| t.name == i.category) {
+            Some(t) => (t.count, t.bytes) = (t.count + 1, t.bytes + bytes),
+            None => by_type.push(Total { name: i.category.clone(), count: 1, bytes }),
+        }
+    }
+    by_type.sort_by_key(|t| std::cmp::Reverse(t.bytes));
+    widgets::title(ui, t("diskTitle"));
+    let mut facts = vec![(t("onThisPc"), size(by_type.iter().map(|t| t.bytes).sum()))];
+    if let Some((free, total)) = s.disk {
+        facts.insert(0, (t("freeSpace"), format!("{} / {}", size(free), size(total))));
+    }
+    widgets::facts(ui, th, &facts);
+    if !by_type.is_empty() {
+        totals(app, ui, t("byType"), &by_type, &|id| app.type_name(id));
+    }
 }
 
 fn totals(app: &App, ui: &mut Ui, label: &str, list: &[Total], name: &dyn Fn(&str) -> String) {

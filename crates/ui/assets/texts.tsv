@@ -675,7 +675,6 @@ e_uncached	The service does not have it in its cache, and only cached files are 
 e_cacheUnknown	No service can say whether it is cached, so nothing was started.	Kein Dienst kann sagen, ob es im Cache ist, deshalb wurde nichts gestartet.
 e_archive	The archive was not unpacked because it is unsafe or too large.	Das Archiv wurde nicht entpackt, weil es unsicher oder zu groß ist.
 onlyAll	All	Alle
-chapters	Chapter marks	Kapitelmarken
 filter	Filter	Filtern
 subSize	Subtitle size	Untertitelgröße
 subSmall	Small	Klein
@@ -685,3 +684,12 @@ subBack	Background	Hintergrund
 subLoad	Load subtitles…	Untertitel laden…
 updateYtdlp	Update yt-dlp now	yt-dlp jetzt aktualisieren
 ytdlpVersion	yt-dlp is now at version {0}.	yt-dlp hat jetzt Version {0}.
+boost	Boost 30 min	30 min Vollgas
+boostOn	Boost running	Vollgas läuft
+boostHint	Lift the speed limit and focus mode for half an hour. Limits of queues and websites stay.	Hebt Tempolimit und Fokusmodus für eine halbe Stunde auf. Limits von Warteschlangen und Websites bleiben.
+focusMetered	On metered connections	Bei getakteter Verbindung
+diskTitle	Storage	Speicherplatz
+freeSpace	Free on the download drive	Frei auf dem Download-Laufwerk
+onThisPc	Finished downloads on this PC	Fertige Downloads auf diesem PC
+allAccounts	All accounts	Alle Konten
+cloudRunning	In progress	In Arbeit

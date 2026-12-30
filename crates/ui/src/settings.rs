@@ -613,6 +613,7 @@ fn focus(app: &mut App, ui: &mut Ui, s: &mut State) {
     }
     switch(app, ui, t("focusFullscreen"), "", |s| &mut s.focus.fullscreen);
     switch(app, ui, t("focusBattery"), "", |s| &mut s.focus.battery);
+    switch(app, ui, t("focusMetered"), "", |s| &mut s.focus.metered);
     switch(app, ui, t("focusHold"), "", |s| &mut s.focus.hold_low);
     let f = app.settings.focus.clone();
     amount(app, ui, t("focusLimit"), f.speed_limit / 1024, 0..=10_000_000, |s, n| s.focus.speed_limit = n * 1024);
@@ -698,7 +699,6 @@ fn videos(app: &mut App, ui: &mut Ui) {
     let mut v = app.settings.video.clone();
     let mut changed = video_choice(ui, &th, &mut v, &[]);
     changed |= toggle(ui, &th, &mut v.metadata, t("metadata"), "");
-    changed |= toggle(ui, &th, &mut v.chapters, t("chapters"), "");
     if app.installed("yt-dlp") && app.installed("ffmpeg") {
         if button(ui, &th, "refresh-cw", t("updateYtdlp"), Look::Plain).clicked() {
             app.test("ytdlp".into(), Ask::UpdateVideoTool, |_, v| tf("ytdlpVersion", &[v.as_str().unwrap_or("?")]));

@@ -16,8 +16,10 @@ use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub struct State {
+    /// Empty for all accounts together.
     account: String,
-    list: Option<Vec<Remote>>,
+    /// Every entry with the account it is in.
+    list: Option<Vec<(String, Remote)>>,
     problem: String,
     asked: Option<Instant>,
     open: String,
@@ -33,21 +35,39 @@ pub struct Feeds {
     new: Feed,
 }
 
-pub fn load(app: &mut App) {
-    let account = app.cloud.account.clone();
-    if account.is_empty() {
-        return;
+/// The accounts the view shows.
+fn accounts(app: &App) -> Vec<String> {
+    let all = app.settings.accounts.iter().map(|a| a.id.clone());
+    match app.cloud.account.as_str() {
+        "" => all.filter(|a| app.provider(a).is_some_and(|p| p.library)).collect(),
+        one => vec![one.to_owned()],
     }
+}
+
+pub fn load(app: &mut App) {
     app.cloud.asked = Some(Instant::now());
-    app.ask_or(Ask::Library { account: account.clone() }, move |app, r: Result<Vec<Remote>, Failure>| {
-        if app.cloud.account != account {
-            return;
-        }
-        match r {
-            Ok(l) => (app.cloud.list, app.cloud.problem) = (Some(l), String::new()),
-            Err(e) => app.cloud.problem = failure(&e.code, &e.message),
-        }
-    });
+    app.cloud.problem.clear();
+    let shown = app.cloud.account.clone();
+    for account in accounts(app) {
+        let shown = shown.clone();
+        app.ask_or(Ask::Library { account: account.clone() }, move |app, r: Result<Vec<Remote>, Failure>| {
+            if app.cloud.account != shown {
+                return;
+            }
+            match r {
+                Ok(l) => {
+                    let list = app.cloud.list.get_or_insert_default();
+                    list.retain(|x| x.0 != account);
+                    list.extend(l.into_iter().map(|r| (account.clone(), r)));
+                }
+                // One service that does not answer must not hide the others.
+                Err(e) => {
+                    let name = app.account_name(&account);
+                    app.cloud.problem = format!("{name}: {}", failure(&e.code, &e.message));
+                }
+            }
+        });
+    }
 }
 
 /// Does something in the account and shows the result.
@@ -57,8 +77,12 @@ fn act(app: &mut App, ask: Ask) {
 
 pub fn show(app: &mut App, ui: &mut Ui, account: &str) {
     let th = app.th;
-    if app.cloud.account != account {
+    if app.cloud.account != account || app.cloud.asked.is_none() {
         app.cloud = State { account: account.into(), ..State::default() };
+        // All accounts together start with what is still going on.
+        if account.is_empty() {
+            app.cloud.kind = "running".into();
+        }
     }
     if app.cloud.asked.is_none_or(|a| a.elapsed() > Duration::from_secs(20)) {
         load(app);
@@ -69,7 +93,12 @@ pub fn show(app: &mut App, ui: &mut Ui, account: &str) {
     let (mut feeds, mut refresh) = (false, false);
     egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 0)).show(ui, |ui| {
         ui.horizontal(|ui| {
-            if manage {
+            if account.is_empty() {
+                let options = [("running", t("cloudRunning")), ("", t("everything"))];
+                ui.allocate_ui(vec2(240.0, 38.0), |ui| {
+                    widgets::segments(ui, &th, &mut app.cloud.kind, &options.map(|o| (o.0.to_owned(), o.1.to_owned())))
+                });
+            } else if manage {
                 let options = [
                     ("", t("everything")),
                     ("torrents", t("torrent")),
@@ -120,35 +149,48 @@ pub fn show(app: &mut App, ui: &mut Ui, account: &str) {
         });
         return;
     };
-    let mut list: Vec<Remote> = all
+    let mut list: Vec<(String, Remote)> = all
         .into_iter()
-        .filter(|r| app.cloud.kind.is_empty() || r.id.starts_with(&format!("{}/", app.cloud.kind)))
-        .filter(|r| {
+        .filter(|(_, r)| match app.cloud.kind.as_str() {
+            "" => true,
+            "running" => !r.ready,
+            kind => r.id.starts_with(&format!("{kind}/")),
+        })
+        .filter(|(_, r)| {
             words.iter().all(|w| r.name.to_lowercase().contains(w) || r.tags.iter().any(|x| x.to_lowercase().contains(w)))
         })
         .collect();
     match app.cloud.order {
-        1 => list.sort_by_key(|r| r.name.to_lowercase()),
-        2 => list.sort_by_key(|r| std::cmp::Reverse(r.size)),
+        1 => list.sort_by_key(|r| r.1.name.to_lowercase()),
+        2 => list.sort_by_key(|r| std::cmp::Reverse(r.1.size)),
         _ => {}
+    }
+    if !app.cloud.problem.is_empty() {
+        egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 0)).show(ui, |ui| {
+            widgets::colored(ui, &app.cloud.problem, th.bad);
+        });
     }
     egui::ScrollArea::vertical().id_salt("cloud").auto_shrink([false, false]).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         if list.is_empty() {
             egui::Frame::new().inner_margin(20).show(ui, |ui| widgets::hint(ui, &th, t("cloudEmpty")));
         }
-        for r in &list {
-            row(app, ui, account, r, manage);
+        for (of, r) in &list {
+            let manage = app.provider(of).is_some_and(|p| p.manage);
+            let name = account.is_empty().then(|| app.account_name(of));
+            row(app, ui, of, name, r, manage);
         }
     });
 }
 
-fn row(app: &mut App, ui: &mut Ui, account: &str, r: &Remote, manage: bool) {
+fn row(app: &mut App, ui: &mut Ui, account: &str, named: Option<String>, r: &Remote, manage: bool) {
     let th = app.th;
     let (full, _) = ui.allocate_exact_size(vec2(ui.available_width(), 60.0), Sense::hover());
     let rect = full.shrink2(vec2(10.0, 0.0));
-    let open = app.cloud.open == r.id;
-    let b = ui.interact(rect, egui::Id::unique(("remote", &r.id)), Sense::click());
+    // Services number their entries alike.
+    let key = format!("{account} {}", r.id);
+    let open = app.cloud.open == key;
+    let b = ui.interact(rect, egui::Id::unique(("remote", &key)), Sense::click());
     b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, r.ready, &r.name));
     if open || b.hovered() {
         ui.painter().rect_filled(rect, 10.0, th.hover);
@@ -165,7 +207,7 @@ fn row(app: &mut App, ui: &mut Ui, account: &str, r: &Remote, manage: bool) {
     let body = Rect::from_min_max(pos2(tile.right() + 14.0, rect.top()), pos2(rect.right() - 118.0, rect.bottom()));
     let line = |y: f32| Rect::from_min_size(pos2(body.left(), body.top() + y), vec2(body.width(), 20.0));
     widgets::paint_line(ui, line(10.0), Align::Min, &r.name, bold(14.5), th.text);
-    let mut parts: Vec<String> = Vec::new();
+    let mut parts: Vec<String> = Vec::from_iter(named);
     parts.extend((r.size > 0).then(|| size(r.size)));
     if r.queued {
         parts.push(t("queued").into());
@@ -204,12 +246,12 @@ fn row(app: &mut App, ui: &mut Ui, account: &str, r: &Remote, manage: bool) {
     }
     if b.clicked() && r.ready {
         app.cloud.files = r.files.clone();
-        app.cloud.open = if open { String::new() } else { r.id.clone() };
+        app.cloud.open = if open { String::new() } else { key.clone() };
         if !open && r.files.is_empty() {
             // Some services only list the files of a single entry.
             let id = r.id.clone();
             app.ask(Ask::RemoteFiles { account: account.into(), id: id.clone() }, move |app, files| {
-                if app.cloud.open == id {
+                if app.cloud.open == key {
                     app.cloud.files = files;
                 }
             });

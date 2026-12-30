@@ -54,6 +54,10 @@ pub enum Ask {
     },
     ExportBackup,
     UpdateVideoTool,
+    Boost {
+        minutes: u32,
+    },
+    DiskSpace,
     PreviewBackup {
         text: String,
     },
@@ -345,4 +349,6 @@ pub struct Loaded {
     pub update: UpdateState,
     /// Focus mode is on, by hand or on its own.
     pub focused: bool,
+    /// Seconds a boost still lasts.
+    pub boost: u64,
 }

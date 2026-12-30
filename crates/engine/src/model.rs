@@ -100,6 +100,8 @@ pub struct Focus {
     pub fullscreen: bool,
     /// Turns itself on while running on battery.
     pub battery: bool,
+    /// Turns itself on while the network is paid by volume.
+    pub metered: bool,
     /// Bytes per second, 0 leaves the speed alone.
     pub speed_limit: u64,
     pub max_active: usize,
@@ -114,6 +116,7 @@ impl Default for Focus {
             active: false,
             fullscreen: false,
             battery: false,
+            metered: false,
             speed_limit: 1024 * 1024,
             max_active: 1,
             connections: 2,
@@ -431,8 +434,6 @@ pub struct VideoOptions {
     pub subtitles: bool,
     pub languages: String,
     pub metadata: bool,
-    /// Marks the chapters of the page in the file.
-    pub chapters: bool,
 }
 
 impl Default for VideoOptions {
@@ -444,7 +445,6 @@ impl Default for VideoOptions {
             subtitles: false,
             languages: "en.*,de.*".into(),
             metadata: true,
-            chapters: true,
         }
     }
 }

@@ -498,3 +498,23 @@ async fn a_running_download_follows_its_new_queue() {
         assert_file(&finished(&e, id).await, &data);
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_boost_lifts_limit_and_focus_for_a_while() {
+    let (s, _d, e) = setup().await;
+    let data = sample(2 * MB);
+    let link = url(&s.put("/b.bin", Page::new(data.clone())));
+    let mut x = e.settings();
+    (x.limit_enabled, x.speed_limit, x.focus.active) = (true, 20 << 10, true);
+    x.focus.hold_low = true;
+    e.set_settings(x).unwrap();
+    let id = e.add(vec![NewDownload { priority: Priority::Low, ..link }], true).unwrap()[0];
+    assert_eq!(e.item(id).unwrap().status, Status::Queued);
+    assert!(e.focused() && e.boost_left() == 0);
+    // At the limit this would take more than a minute.
+    e.boost(30);
+    assert!(!e.focused() && e.boost_left() > 1700);
+    assert_file(&finished(&e, id).await, &data);
+    e.boost(0);
+    assert!(e.focused() && e.boost_left() == 0);
+}

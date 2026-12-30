@@ -16,6 +16,7 @@ use eframe::egui::{
 
 pub const TITLE: f32 = 52.0;
 const SIDE: f32 = 224.0;
+const BOOST_MINUTES: u32 = 30;
 
 pub fn show(app: &mut App, ui: &mut Ui) {
     let th = app.th;
@@ -147,6 +148,10 @@ fn sidebar(app: &mut App, ui: &mut Ui) {
             app.settings.accounts.iter().map(|a| a.id.clone()).filter(|a| app.provider(a).is_some_and(|p| p.library)).collect();
         if !clouds.is_empty() {
             head(app, ui, t("clouds"), None);
+            // One place for what is running anywhere.
+            if clouds.len() > 1 {
+                nav(app, ui, View::Cloud(String::new()), "cloud", t("allAccounts"));
+            }
             for a in clouds {
                 let name = app.account_name(&a);
                 nav(app, ui, View::Cloud(a), "cloud", &name);
@@ -189,6 +194,24 @@ fn sidebar(app: &mut App, ui: &mut Ui) {
             }
         }
         ui.add_space(8.0);
+    }
+    let left = app.boost.and_then(|end| end.checked_duration_since(std::time::Instant::now())).map(|d| d.as_secs());
+    // Only worth offering while something holds the speed back.
+    if left.is_some() || app.focused || app.settings.limit_enabled {
+        let (name, ink) = match left {
+            Some(_) => (t("boostOn"), th.accent),
+            None => (t("boost"), th.dim),
+        };
+        let count = left.map_or(String::new(), |s| format!("{} min", s.div_ceil(60)));
+        if entry(app, &mut ui, "gauge", ink, name, &count, left.is_some()).on_hover_text(t("boostHint")).clicked() {
+            let minutes = if left.is_some() { 0 } else { BOOST_MINUTES };
+            app.boost =
+                (minutes > 0).then(|| std::time::Instant::now() + std::time::Duration::from_secs(u64::from(minutes) * 60));
+            app.run(Ask::Boost { minutes });
+        }
+        if left.is_some() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(20));
+        }
     }
     let (name, ink) = if app.focused { (t("focusOn"), th.accent) } else { (t("focusMode"), th.dim) };
     if entry(app, &mut ui, "timer", ink, name, "", app.focused).on_hover_text(t("focusHint")).clicked() {
@@ -274,6 +297,7 @@ fn header(app: &mut App, ui: &mut Ui) {
         View::Status(s) => t(s).to_owned(),
         View::Category(c) => app.type_name(c),
         View::Queue(q) => app.queue_name(q),
+        View::Cloud(a) if a.is_empty() => t("allAccounts").into(),
         View::Cloud(a) => app.account_name(a),
         View::Search => t("searchPage").into(),
     };

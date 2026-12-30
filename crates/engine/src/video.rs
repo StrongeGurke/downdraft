@@ -187,9 +187,6 @@ fn choice(o: &VideoOptions) -> Vec<String> {
     if o.metadata {
         add(&["--embed-metadata"]);
     }
-    if o.chapters {
-        add(&["--embed-chapters"]);
-    }
     a
 }
 
@@ -338,8 +335,6 @@ mod tests {
         let a = choice(&o);
         assert!(a.contains(&"bv*[height<=720]+ba/b[height<=720]/bv*+ba/b".to_owned()));
         assert!(a.contains(&"en--execcalc".to_owned()));
-        assert!(a.contains(&"--embed-chapters".to_owned()));
-        assert!(!choice(&VideoOptions { chapters: false, ..o.clone() }).contains(&"--embed-chapters".to_owned()));
         let o = VideoOptions { quality: "audio".into(), audio: "--exec".into(), ..Default::default() };
         assert!(!choice(&o).contains(&"--exec".to_owned()));
     }

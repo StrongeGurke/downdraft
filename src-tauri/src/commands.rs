@@ -50,6 +50,8 @@ async fn run(app: &AppHandle, ask: Ask) -> Result<Value> {
         Ask::Diagnose { route } => json(e.diagnose(route).await),
         Ask::ExportBackup => json(e.export_backup()),
         Ask::UpdateVideoTool => json(e.update_video_tool().await?),
+        Ask::Boost { minutes } => json(e.boost(minutes)),
+        Ask::DiskSpace => json(e.disk_space()),
         Ask::PreviewBackup { text } => json(e.preview_backup(&text)?),
         Ask::ImportBackup { text } => {
             e.import_backup(&text)?;
@@ -167,6 +169,7 @@ fn load(app: &AppHandle) -> Loaded {
         has_scanner: e.has_scanner(),
         tools: tools(e),
         focused: e.focused(),
+        boost: e.boost_left(),
         update: updates::state(app),
     }
 }

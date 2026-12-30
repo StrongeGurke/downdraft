@@ -463,9 +463,22 @@ async fn second_opinion(ctx: &Ctx, part: &Path) -> Result<Option<Report>> {
 async fn send(ctx: &Ctx, target: Option<&str>, path: &Path, out: &mut Outcome) {
     let Some(dest) = target.and_then(|id| ctx.settings.destinations.iter().find(|d| d.id == id)) else { return };
     ctx.live.set_stage(Stage::Uploading);
-    match storage::upload(ctx, dest, path).await {
-        Ok(moved) => out.moved = moved,
-        Err(e) => out.problem = Some(e),
+    // Tried again after a pause: copying the same file twice does no harm.
+    let mut attempt = 0;
+    loop {
+        match storage::upload(ctx, dest, path).await {
+            Ok(moved) => out.moved = moved,
+            Err(e) => {
+                // A missing helper does not appear by waiting.
+                let again = !matches!(e, Error::Missing(_) | Error::Invalid(_)) && attempt < ctx.retries.min(3);
+                attempt += 1;
+                if again && ctx.backoff(attempt).await.is_ok() {
+                    continue;
+                }
+                out.problem = Some(e);
+            }
+        }
+        return;
     }
 }
 

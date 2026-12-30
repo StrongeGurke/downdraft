@@ -178,6 +178,8 @@ pub struct App {
     pub update: UpdateState,
     /// Focus mode is on.
     pub focused: bool,
+    /// When the running boost ends.
+    pub boost: Option<std::time::Instant>,
     /// Received bytes of programs that are being installed.
     pub installing: BTreeMap<String, u64>,
     pub view: View,
@@ -230,6 +232,7 @@ impl App {
             tools: Vec::new(),
             update: UpdateState::default(),
             focused: false,
+            boost: None,
             installing: BTreeMap::new(),
             view: View::Status("all"),
             query: String::new(),
@@ -331,6 +334,7 @@ impl App {
             (app.queues, app.settings, app.secrets, app.version) = (l.queues, l.settings, l.secrets, l.version);
             (app.has_scanner, app.tools, app.update) = (l.has_scanner, l.tools, l.update);
             app.focused = l.focused;
+            app.boost = (l.boost > 0).then(|| std::time::Instant::now() + std::time::Duration::from_secs(l.boost));
             app.look();
             app.changes += 1;
             if !app.ready {

@@ -547,6 +547,11 @@ impl Engine {
         crate::video::update(&self.components_dir(), &self.net, settings.route, &settings).await
     }
 
+    /// Free and total bytes of the drive downloads go to.
+    pub fn disk_space(&self) -> Option<(u64, u64)> {
+        crate::power::disk_space(&self.settings().download_dir)
+    }
+
     // ---- search -------------------------------------------------------------
 
     async fn indexer(&self, id: &str) -> Result<(search::Clients, Indexer, String)> {

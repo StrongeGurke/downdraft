@@ -170,6 +170,8 @@ pub struct Engine {
     shared_limits: Mutex<HashMap<String, Arc<Limiter>>>,
     /// The focus mode has turned itself on.
     focus_auto: AtomicBool,
+    /// Until when limits and focus mode are set aside.
+    boost: Mutex<Option<Instant>>,
     me: Weak<Engine>,
     /// Lets callers outside the runtime start downloads.
     runtime: tokio::runtime::Handle,
@@ -222,6 +224,7 @@ impl Engine {
             learned: Learned::load(data.join("hosts.json")),
             shared_limits: Mutex::default(),
             focus_auto: AtomicBool::new(false),
+            boost: Mutex::default(),
             me: me.clone(),
             runtime: tokio::runtime::Handle::current(),
             limiter: Arc::new(Limiter::new(settings.effective_limit())),
@@ -612,7 +615,35 @@ impl Engine {
     // ---- focus --------------------------------------------------------------
 
     pub fn focused(&self) -> bool {
-        self.lock().settings.focus.active || self.focus_auto.load(Relaxed)
+        self.focus_of(&self.lock().settings)
+    }
+
+    /// Whether the focus mode holds downloads back right now.
+    fn focus_of(&self, settings: &Settings) -> bool {
+        (settings.focus.active || self.focus_auto.load(Relaxed)) && self.boost_left() == 0
+    }
+
+    /// Full speed for a while, whatever the general limit and the focus mode
+    /// say; 0 ends it. Limits of queues and websites stay.
+    pub fn boost(&self, minutes: u32) {
+        let end = (minutes > 0).then(|| Instant::now() + Duration::from_secs(u64::from(minutes.min(24 * 60)) * 60));
+        *self.boost.lock().unwrap() = end;
+        self.focus_changed(self.focused());
+        self.pump();
+    }
+
+    /// Seconds the boost still lasts.
+    pub fn boost_left(&self) -> u64 {
+        let end = *self.boost.lock().unwrap();
+        end.and_then(|e| e.checked_duration_since(Instant::now())).map_or(0, |d| d.as_secs() + 1)
+    }
+
+    /// Ends a boost whose time is up.
+    fn check_boost(&self) {
+        let over = self.boost.lock().unwrap().is_some_and(|e| e <= Instant::now());
+        if over {
+            self.boost(0);
+        }
     }
 
     /// Turns the focus mode on or off by hand.
@@ -625,7 +656,9 @@ impl Engine {
 
     /// The settings as they apply right now.
     fn current(&self, i: &Inner) -> Settings {
-        if i.settings.focus.active || self.focus_auto.load(Relaxed) {
+        if self.boost_left() > 0 {
+            Settings { limit_enabled: false, ..i.settings.clone() }
+        } else if self.focus_of(&i.settings) {
             i.settings.focused()
         } else {
             i.settings.clone()
@@ -634,8 +667,9 @@ impl Engine {
 
     fn check_focus(&self) {
         let focus = self.lock().settings.focus.clone();
-        let on = focus.fullscreen && power::fullscreen() || focus.battery && power::on_battery();
-        if self.focus_auto.swap(on, Relaxed) == on || focus.active {
+        let on =
+            focus.fullscreen && power::fullscreen() || focus.battery && power::on_battery() || focus.metered && power::metered();
+        if self.focus_auto.swap(on, Relaxed) == on || focus.active || self.boost_left() > 0 {
             return;
         }
         self.focus_changed(on);
@@ -1331,7 +1365,7 @@ impl Engine {
     fn pump(&self) {
         let mut i = self.lock();
         let current = self.current(&i);
-        let hold = current.focus.hold_low && (i.settings.focus.active || self.focus_auto.load(Relaxed));
+        let hold = current.focus.hold_low && self.focus_of(&i.settings);
         loop {
             // Jobs at a provider cost nothing here and take no slot.
             let mut busy: HashMap<&str, usize> = HashMap::new();
@@ -1362,7 +1396,7 @@ impl Engine {
     }
 
     fn launch(&self, i: &mut Inner, id: Id) {
-        let focused = i.settings.focus.active || self.focus_auto.load(Relaxed);
+        let focused = self.focus_of(&i.settings);
         let current = self.current(i);
         let settings = Arc::new(i.settings.clone());
         let client = i.client.clone();
@@ -1672,6 +1706,7 @@ impl Engine {
             let Some(e) = me.upgrade() else { return };
             e.report_progress();
             e.report_seeds();
+            e.check_boost();
             if last_check.elapsed() >= Duration::from_secs(1) {
                 e.check_schedules();
                 last_check = Instant::now();

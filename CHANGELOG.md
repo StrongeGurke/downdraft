@@ -9,6 +9,9 @@ Release notes of each version are in [docs/releases](docs/releases).
 - Adaptive number of connections, what worked per website, limits per queue and website, priorities with fair shares.
 - Focus mode, by hand, in full screen or on battery, and profiles for speed, connections and routes.
 - History with search, statistics and export, tags, and reasons for possible duplicates.
+- One overview of the jobs in all cloud accounts.
+- A half-hour boost, focus mode on metered connections, free space in the statistics.
+- A failed copy to a storage target is tried again.
 - Cached-only mode and a cache check across TorBox, Premiumize.me and Offcloud.
 - HLS with separate audio and subtitles, recording of live streams.
 - Checks before and while unpacking, optional removal of the archive, unpacking again on request.
@@ -16,7 +19,7 @@ Release notes of each version are in [docs/releases](docs/releases).
 - Extension 0.4.0: rules per website, media list with selection, more context menus.
 - Player: keyboard shortcuts, speed, picture in picture, buffering, resume position.
 - Player: subtitle files beside a video or chosen by hand, subtitle size and background, choice of the sound track.
-- Videos: chapter marks, a filter for long lists, updating yt-dlp on request.
+- Videos: a filter for long lists, updating yt-dlp on request.
 
 ### Security
 
