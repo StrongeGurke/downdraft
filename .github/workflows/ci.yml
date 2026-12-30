@@ -9,6 +9,9 @@ permissions:
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
+env:
+  # Nobody debugs on the server, and linking is much faster this way.
+  CARGO_PROFILE_DEV_DEBUG: "0"
 jobs:
   # Everything that needs no Windows and no long build.
   checks:
@@ -26,7 +29,7 @@ jobs:
         with: { tool: "cargo-deny" }
       - run: cargo deny --locked check
 
-  rust:
+  lint:
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -34,6 +37,14 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --locked
 
   # Tests that load real helper programs or set off the virus scanner.
