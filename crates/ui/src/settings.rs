@@ -16,10 +16,11 @@ use downdraft_engine::*;
 use eframe::egui::{self, pos2, vec2, Align, Rect, Sense, Stroke, Ui};
 use std::time::{Duration, Instant};
 
-const PAGES: [(&str, &str, f32); 13] = [
+const PAGES: [(&str, &str, f32); 14] = [
     ("general", "settings", 285.0),
     ("look", "palette", 350.0),
     ("transfers", "gauge", 155.0),
+    ("focusPage", "timer", 325.0),
     ("videos", "clapperboard", 20.0),
     ("types", "file", 65.0),
     ("privacy", "shield-check", 195.0),
@@ -55,6 +56,8 @@ pub struct State {
     /// Keys and passwords while they are typed, by their name.
     typed: std::collections::HashMap<String, String>,
     trackers: Option<String>,
+    /// Number of websites whose behaviour is remembered.
+    hosts: Option<usize>,
     problem: String,
     open_type: String,
 }
@@ -112,7 +115,8 @@ fn page(app: &mut App, ui: &mut Ui, s: &mut State, id: &str) {
     match id {
         "general" => general(app, ui),
         "look" => look(app, ui),
-        "transfers" => transfers(app, ui),
+        "transfers" => transfers(app, ui, s),
+        "focusPage" => focus(app, ui, s),
         "videos" => videos(app, ui),
         "types" => types(app, ui, s),
         "privacy" => privacy(app, ui, s),
@@ -475,6 +479,8 @@ fn general(app: &mut App, ui: &mut Ui) {
     switch(app, ui, t("tray"), t("trayHint"), |s| &mut s.close_to_tray);
     switch(app, ui, t("autostart"), "", |s| &mut s.autostart);
     switch(app, ui, t("autoUpdate"), t("autoUpdateHint"), |s| &mut s.auto_update);
+    switch(app, ui, t("keepHistory"), t("keepHistoryHint"), |s| &mut s.keep_history);
+    backup(app, ui);
     if button(ui, &th, "", t("setupAgain"), Look::Plain).clicked() {
         app.later.push(Box::new(|app| app.open(crate::app::Dialog::Setup(State::default()))));
     }
@@ -497,7 +503,12 @@ fn look(app: &mut App, ui: &mut Ui) {
     }
 }
 
-fn transfers(app: &mut App, ui: &mut Ui) {
+fn transfers(app: &mut App, ui: &mut Ui, state: &mut State) {
+    switch(app, ui, t("autoConnections"), t("autoConnectionsHint"), |s| &mut s.auto_connections);
+    if app.settings.auto_connections {
+        let n = app.settings.max_connections.into();
+        amount(app, ui, t("maxConnections"), n, 1..=32, |s, n| s.max_connections = n as u32);
+    }
     let s = app.settings.clone();
     let c = std::cell::RefCell::new(&mut *app);
     halves(
@@ -516,6 +527,166 @@ fn transfers(app: &mut App, ui: &mut Ui) {
     if let Some(v) = field(ui, &th, t("userAgent"), |ui| setting(ui, "agent", &s.user_agent, "")) {
         app.change(|s| s.user_agent = v);
     }
+    amount(app, ui, t("recordHours"), s.record_hours.into(), 1..=72, |s, n| s.record_hours = n as u32);
+    hosts(app, ui, state);
+}
+
+/// What has been learned about servers, and limits the user sets for them.
+fn hosts(app: &mut App, ui: &mut Ui, s: &mut State) {
+    let th = app.th;
+    title(ui, t("hostRules"));
+    switch(app, ui, t("learnHosts"), "", |s| &mut s.learn_hosts);
+    if s.hosts.is_none() {
+        s.hosts = Some(0);
+        app.ask(Ask::HostProfiles, |app, l: Vec<(String, HostProfile)>| {
+            if let Some(crate::app::Dialog::Settings(s)) = &mut app.dialog {
+                s.hosts = Some(l.len());
+            }
+        });
+    }
+    let known = s.hosts.unwrap_or(0);
+    if known > 0 {
+        let mut forget = false;
+        widgets::row(
+            ui,
+            |ui| {
+                ui.label(tf("learnedHosts", &[&known.to_string()]));
+            },
+            |ui| forget = button(ui, &th, "", t("forgetHosts"), Look::Plain).clicked(),
+        );
+        if forget {
+            app.run(Ask::ClearHosts);
+            s.hosts = Some(0);
+        }
+    }
+    for (n, rule) in app.settings.host_rules.clone().iter().enumerate() {
+        card(ui, &th, |ui| {
+            let mut x = rule.clone();
+            let mut gone = false;
+            field(ui, &th, t("host"), |ui| {
+                ui.horizontal(|ui| {
+                    let width = ui.available_width() - 40.0;
+                    if let Some(h) =
+                        ui.allocate_ui(vec2(width, 34.0), |ui| setting(ui, ("rule", n), &rule.host, "example.org")).inner
+                    {
+                        x.host = h.trim().to_lowercase();
+                    }
+                    gone = icon_button(ui, &th, "trash-2", t("remove")).clicked();
+                });
+            });
+            let c = std::cell::RefCell::new(&mut x);
+            halves(
+                ui,
+                |ui| {
+                    if let Some(v) =
+                        field(ui, &th, t("limitKib"), |ui| number(ui, ("host-limit", n), rule.speed_limit / 1024, 0..=10_000_000))
+                    {
+                        c.borrow_mut().speed_limit = v * 1024;
+                    }
+                },
+                |ui| {
+                    let now = rule.connections.map_or(String::new(), |n| n.to_string());
+                    if let Some(v) = field(ui, &th, t("connections"), |ui| setting(ui, ("host-many", n), &now, t("defaultValue")))
+                    {
+                        c.borrow_mut().connections = v.parse::<u32>().ok().map(|n| n.clamp(1, 32));
+                    }
+                },
+            );
+            if gone {
+                app.change(|s| drop(s.host_rules.remove(n)));
+            } else if x != *rule {
+                app.change(|s| s.host_rules[n] = x);
+            }
+        });
+    }
+    if button(ui, &th, "plus", t("addRule"), Look::Plain).clicked() {
+        app.change(|s| s.host_rules.push(HostRule::default()));
+    }
+}
+
+fn focus(app: &mut App, ui: &mut Ui, s: &mut State) {
+    let th = app.th;
+    hint(ui, &th, t("focusHint"));
+    let mut on = app.focused;
+    if toggle(ui, &th, &mut on, t("focusMode"), "") {
+        app.run(Ask::SetFocus { on });
+    }
+    switch(app, ui, t("focusFullscreen"), "", |s| &mut s.focus.fullscreen);
+    switch(app, ui, t("focusBattery"), "", |s| &mut s.focus.battery);
+    switch(app, ui, t("focusHold"), "", |s| &mut s.focus.hold_low);
+    let f = app.settings.focus.clone();
+    amount(app, ui, t("focusLimit"), f.speed_limit / 1024, 0..=10_000_000, |s, n| s.focus.speed_limit = n * 1024);
+    amount(app, ui, t("focusActive"), f.max_active as u64, 1..=32, |s, n| s.focus.max_active = n as usize);
+    amount(app, ui, t("connectionsPer"), f.connections.into(), 1..=32, |s, n| s.focus.connections = n as u32);
+
+    title(ui, t("profiles"));
+    hint(ui, &th, t("profilesHint"));
+    for p in app.settings.presets.clone() {
+        let key = format!("preset_{}", p.id);
+        let built_in = crate::text::has(&key);
+        let name = if built_in && p.name.is_empty() { t(&key).to_owned() } else { p.name.clone() };
+        let (mut apply, mut gone) = (false, false);
+        widgets::row(
+            ui,
+            |ui| {
+                ui.label(egui::RichText::new(name).font(bold(14.5)));
+            },
+            |ui| {
+                gone = !built_in && icon_button(ui, &th, "trash-2", t("remove")).clicked();
+                apply = button(ui, &th, "", t("apply"), Look::Plain).clicked();
+            },
+        );
+        if gone {
+            app.change(|s| s.presets.retain(|x| x.id != p.id));
+        }
+        if apply {
+            app.change(|s| p.apply(s));
+            app.notify(t("applied").into(), Tone::Good, None);
+        }
+    }
+    let name = s.typed.entry("preset".into()).or_default();
+    field(ui, &th, t("profileName"), |ui| widgets::input(ui, name, ""));
+    let name = name.trim().to_owned();
+    if button(ui, &th, "plus", t("saveProfile"), Look::Plain).clicked() && !name.is_empty() {
+        let id = format!("own{}", random_hex(4));
+        app.change(|s| {
+            let preset = Preset::capture(s, &id, &name);
+            s.presets.push(preset);
+        });
+        s.typed.remove("preset");
+    }
+}
+
+fn backup(app: &mut App, ui: &mut Ui) {
+    let th = app.th;
+    title(ui, t("backupTitle"));
+    hint(ui, &th, t("backupHint"));
+    ui.horizontal(|ui| {
+        if button(ui, &th, "", t("backupSave"), Look::Plain).clicked() {
+            app.ask(Ask::ExportBackup, |app, text: String| {
+                if let Some(file) = rfd::FileDialog::new().set_file_name("downdraft-backup.json").save_file() {
+                    match std::fs::write(file, text) {
+                        Ok(()) => app.notify(t("exported").into(), Tone::Good, None),
+                        Err(e) => app.notify(failure("io", &e.to_string()), Tone::Bad, None),
+                    }
+                }
+            });
+        }
+        if button(ui, &th, "", t("backupLoad"), Look::Plain).clicked() {
+            if let Some(file) = rfd::FileDialog::new().add_filter("JSON", &["json"]).pick_file() {
+                // A backup is a few kilobytes; anything huge is something else.
+                let small = std::fs::metadata(&file).is_ok_and(|m| m.len() < 8 << 20);
+                match small.then(|| std::fs::read_to_string(&file)) {
+                    Some(Ok(text)) => {
+                        app.ask(Ask::PreviewBackup { text: text.clone() }, move |app, preview: BackupPreview| {
+                            app.open(crate::app::Dialog::Import { text, preview });
+                        });
+                    }
+                    _ => app.notify(failure("invalid", ""), Tone::Bad, None),
+                }
+            }
+        }
+    });
 }
 
 fn videos(app: &mut App, ui: &mut Ui) {
@@ -535,6 +706,9 @@ fn videos(app: &mut App, ui: &mut Ui) {
 fn types(app: &mut App, ui: &mut Ui, s: &mut State) {
     let th = app.th;
     hint(ui, &th, t("typesHint"));
+    let limits = app.settings.extract_limits.clone();
+    amount(app, ui, t("unpackLimit"), limits.max_gib.into(), 1..=100_000, |s, n| s.extract_limits.max_gib = n as u32);
+    amount(app, ui, t("unpackFiles"), limits.max_files.into(), 1..=10_000_000, |s, n| s.extract_limits.max_files = n as u32);
     for c in app.settings.categories.clone() {
         let name = app.type_name(&c.id);
         let open = s.open_type == c.id;
@@ -647,6 +821,7 @@ fn one_type(app: &mut App, ui: &mut Ui, old: &Category) {
     );
     toggle(ui, &th, &mut c.own_dir, t("ownDir"), "");
     toggle(ui, &th, &mut c.scan, t("scanType"), "");
+    toggle(ui, &th, &mut c.remove_archive, t("removeArchive"), "");
     if own && button(ui, &th, "trash-2", t("deleteType"), Look::Danger).clicked() {
         return app.change(|s| s.categories.retain(|x| x.id != old.id));
     }
@@ -696,6 +871,8 @@ fn privacy(app: &mut App, ui: &mut Ui, s: &mut State) {
     let th = app.th;
     title(ui, t("scanTitle"));
     scan(app, ui, s);
+    title(ui, t("securityTitle"));
+    security(app, ui);
     title(ui, t("privacyTitle"));
     switch(app, ui, t("warnRisky"), t("warnRiskyHint"), |s| &mut s.privacy.warn_risky);
     switch(app, ui, t("httpsOnly"), t("httpsOnlyHint"), |s| &mut s.privacy.https_only);
@@ -708,6 +885,35 @@ fn privacy(app: &mut App, ui: &mut Ui, s: &mut State) {
     logos(app, ui);
     switch(app, ui, t("flags"), t("flagsHint"), |s| &mut s.torrent.flags);
     hint(ui, &th, t("noTelemetry"));
+}
+
+/// What is switched on, in plain words and without a score.
+fn security(app: &mut App, ui: &mut Ui) {
+    let th = app.th;
+    let s = &app.settings;
+    let scan = if !app.has_scanner {
+        t("secNoScanner").to_owned()
+    } else {
+        let mode = match s.scan {
+            ScanMode::Off => "scanmode_off",
+            ScanMode::All => "scanmode_all",
+            ScanMode::Selected => "scanmode_selected",
+        };
+        tf("secScan", &[t(mode)])
+    };
+    let vt = match s.reputation {
+        Reputation::Off => "secVt_off",
+        Reputation::Lookup => "secVt_lookup",
+        Reputation::Upload => "secVt_upload",
+    };
+    let lines = [
+        tf("secRoute", &[shell::route(s.route), shell::route(s.p2p_route)]),
+        scan,
+        t(vt).into(),
+        t(if s.privacy.https_only { "secHttps" } else { "secHttp" }).into(),
+        t("secOpen").into(),
+    ];
+    card(ui, &th, |ui| lines.iter().for_each(|l| hint(ui, &th, l)));
 }
 
 fn routes() -> [(Route, String); 4] {
@@ -738,6 +944,12 @@ fn network(app: &mut App, ui: &mut Ui, s: &mut State) {
             });
         });
         result(app, ui, &format!("route{p2p}"));
+        if link(ui, &th, t("diagnose")).clicked() {
+            app.test(format!("diagnose{p2p}"), Ask::Diagnose { route: r }, |_, v| {
+                serde_json::from_value(v).map(|r| report(&r)).unwrap_or_default()
+            });
+        }
+        result(app, ui, &format!("diagnose{p2p}"));
     }
     hint(ui, &th, t("routeHint"));
     hint(ui, &th, t("checkHint"));
@@ -771,6 +983,34 @@ fn network(app: &mut App, ui: &mut Ui, s: &mut State) {
     title(ui, "Tor");
     card(ui, &th, |ui| tool(app, ui, "tor", ""));
     hint(ui, &th, t("torHint"));
+}
+
+/// What a route is made of, one fact per line.
+fn report(r: &RouteReport) -> String {
+    let mut lines = Vec::new();
+    match &r.error {
+        Some(e) => lines.push(failure(&e.code, &e.message)),
+        None if r.ready => lines.push(format!("{} ({} ms)", t("routeReady"), r.millis)),
+        None => {}
+    }
+    if !r.interface.is_empty() {
+        lines.push(tf("routeInterface", &[&format!("{} {}", r.interface, r.address)]));
+    }
+    if !r.proxy.is_empty() {
+        lines.push(tf("routeProxy", &[&r.proxy]));
+    }
+    if r.system_proxy {
+        lines.push(t("routeSystemProxy").into());
+    }
+    let key = format!("dns_{}", r.dns);
+    if crate::text::has(&key) {
+        let servers = if r.dns_servers.is_empty() { String::new() } else { format!(" ({})", r.dns_servers.join(", ")) };
+        lines.push(tf("routeDns", &[&format!("{}{servers}", t(&key))]));
+    }
+    if !r.exit.is_empty() {
+        lines.push(tf("routeExit", &[&r.exit]));
+    }
+    lines.join("\n")
 }
 
 fn consent_card(app: &mut App, ui: &mut Ui) {
@@ -1148,6 +1388,7 @@ fn check_account(app: &mut App, account: String) {
 fn clouds(app: &mut App, ui: &mut Ui, s: &mut State) {
     let th = app.th;
     hint(ui, &th, t("cloudsHint"));
+    switch(app, ui, t("cachedOnly"), t("cachedOnlyHint"), |s| &mut s.cached_only);
     for a in app.settings.accounts.clone() {
         let Some(p) = app.provider(&a.id) else { continue };
         let key = format!("account:{}", a.id);

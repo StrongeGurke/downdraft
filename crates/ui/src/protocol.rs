@@ -15,6 +15,50 @@ pub enum Ask {
     Focus {
         on: bool,
     },
+    SetFocus {
+        on: bool,
+    },
+    SetTags {
+        ids: Vec<Id>,
+        tags: Vec<String>,
+    },
+    SetPriority {
+        ids: Vec<Id>,
+        priority: Priority,
+    },
+    FinishRecording {
+        ids: Vec<Id>,
+    },
+    Unpack {
+        ids: Vec<Id>,
+    },
+    History,
+    Summary {
+        since: i64,
+    },
+    ExportHistory {
+        csv: bool,
+    },
+    ForgetHistory {
+        numbers: Vec<u64>,
+    },
+    ClearHistory,
+    HostProfiles,
+    ClearHosts,
+    Availability {
+        url: String,
+        source: Option<String>,
+    },
+    Diagnose {
+        route: Route,
+    },
+    ExportBackup,
+    PreviewBackup {
+        text: String,
+    },
+    ImportBackup {
+        text: String,
+    },
     /// The window goes away. Its place is kept for the next one.
     Closing {
         place: Option<String>,
@@ -298,4 +342,6 @@ pub struct Loaded {
     pub has_scanner: bool,
     pub tools: Vec<Tool>,
     pub update: UpdateState,
+    /// Focus mode is on, by hand or on its own.
+    pub focused: bool,
 }

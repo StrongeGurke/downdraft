@@ -44,7 +44,12 @@ pub struct State {
     goal: Option<Goal>,
     account: String,
     airlock: bool,
-    cached: bool,
+    /// What the services say about having it already.
+    cached: Vec<Availability>,
+    cached_only: bool,
+    record: bool,
+    tags: String,
+    priority: Priority,
     as_video: bool,
     video: VideoOptions,
     seed: Option<SeedRule>,
@@ -84,7 +89,11 @@ impl State {
             goal: None,
             account: String::new(),
             airlock: false,
-            cached: false,
+            cached: Vec::new(),
+            cached_only: app.settings.cached_only,
+            record: false,
+            tags: String::new(),
+            priority: Priority::default(),
             as_video: false,
             video: app.settings.video.clone(),
             seed: None,
@@ -149,7 +158,8 @@ fn check(app: &mut App, s: &mut State) {
         let mut next = None;
         with(app, turn, |s| {
             s.urls = urls;
-            (s.probe, s.problem, s.cached, s.checking) = (None, None, false, false);
+            (s.probe, s.problem, s.checking) = (None, None, false);
+            s.cached.clear();
             if s.count() == 1 {
                 let download =
                     s.sources.first().cloned().map_or_else(|| s.base(&s.urls[0]), |d| NewDownload { route: s.route, ..d });
@@ -180,15 +190,18 @@ fn check(app: &mut App, s: &mut State) {
 /// TorBox and the like may have a torrent already.
 fn ask_cached(app: &mut App, turn: u64) {
     let Some(Dialog::Add(s)) = &app.dialog else { return };
-    let Some(p) = s.probe.as_ref().filter(|p| p.kind == Kind::Torrent) else { return };
-    // Only asked if torrents go there anyway: the service learns what it is.
-    let account = app.settings.cloud_first.clone();
-    if s.turn != turn || account.is_empty() || !app.provider(&account).is_some_and(|p| p.manage) {
-        return;
+    // Only asked on its own if torrents go to a service anyway, as asking tells
+    // it what the torrent is.
+    if s.turn == turn && s.kind() == Kind::Torrent && !app.settings.cloud_first.is_empty() {
+        availability(app, turn);
     }
-    let source = p.source.clone().or_else(|| s.sources.first().and_then(|d| d.source.clone()));
-    let ask = Ask::IsCached { account, url: s.urls.first().cloned().unwrap_or_default(), source };
-    app.ask_or(ask, move |app, r: Result<bool, Failure>| with(app, turn, |s| s.cached = r.unwrap_or(false)));
+}
+
+fn availability(app: &mut App, turn: u64) {
+    let Some(Dialog::Add(s)) = &app.dialog else { return };
+    let source = s.probe.as_ref().and_then(|p| p.source.clone()).or_else(|| s.sources.first().and_then(|d| d.source.clone()));
+    let ask = Ask::Availability { url: s.urls.first().cloned().unwrap_or_default(), source };
+    app.ask_or(ask, move |app, r: Result<Vec<Availability>, Failure>| with(app, turn, |s| s.cached = r.unwrap_or_default()));
 }
 
 pub fn submit(app: &mut App, start: bool) {
@@ -245,6 +258,9 @@ fn partner(app: &App, s: &State) -> Option<String> {
         })
     };
     let list: Vec<&str> = app.settings.accounts.iter().map(|a| a.id.as_str()).filter(|a| fits(a)).collect();
+    if s.account == AUTO_ACCOUNT && !list.is_empty() {
+        return Some(AUTO_ACCOUNT.into());
+    }
     let named = |id: &str| list.iter().find(|a| **a == id).copied();
     named(&s.account).or(named(&app.settings.cloud_first)).or(list.first().copied()).map(Into::into)
 }
@@ -273,7 +289,11 @@ fn collect(app: &App, s: &State) -> Vec<NewDownload> {
         speed_limit: s.limit.trim().parse::<u64>().unwrap_or(0) * 1024,
         route: s.route,
         account: partner.clone().filter(|_| goal != Goal::Here),
-        keep: goal == Goal::Cloud,
+        keep: goal == Goal::Cloud && partner.as_deref() != Some(AUTO_ACCOUNT),
+        cached_only: (goal != Goal::Here).then_some(s.cached_only),
+        record: s.record && s.probe.as_ref().is_some_and(|p| p.live),
+        tags: s.tags.split(',').map(str::trim).filter(|t| !t.is_empty()).map(Into::into).collect(),
+        priority: s.priority,
         airlock: goal == Goal::Cloud && s.airlock,
         upload: text(&s.upload),
         incognito: s.private,
@@ -352,6 +372,16 @@ pub fn show(app: &mut App, ctx: &egui::Context, s: &mut State) {
         }
         Act::Settings(page) => app.open_settings(page),
         Act::Tool(a) => settings::tool_act(app, Some(a)),
+        Act::Availability => {
+            let turn = s.turn;
+            app.later.push(Box::new(move |app| availability(app, turn)));
+        }
+        Act::Show(id) => {
+            app.view = crate::app::View::Status("all");
+            app.query.clear();
+            app.selection = vec![id];
+            app.close();
+        }
     }
     if end {
         app.close();
@@ -364,6 +394,8 @@ enum Act {
     Submit(bool),
     Settings(&'static str),
     Tool(settings::ToolAct),
+    Availability,
+    Show(Id),
 }
 
 fn form(app: &App, ui: &mut Ui, s: &mut State, act: &mut Act) {
@@ -437,12 +469,16 @@ fn form(app: &App, ui: &mut Ui, s: &mut State, act: &mut Act) {
     let film = s.probe.as_ref().and_then(|p| p.video.clone());
     let partner = partner(app, s);
     if let Some(p) = partner.as_deref().filter(|_| film.is_none()) {
-        let name = app.account_name(p);
+        let auto = p == AUTO_ACCOUNT;
+        let name = if auto { t("autoAccount").to_owned() } else { app.account_name(p) };
         let mut g = goal(app, s, Some(p));
         let mut options = vec![(Goal::Here, t("thisPc").to_owned()), (Goal::Through, tf("viaCloud", &[&name]))];
         let plan = app.provider(p);
         if plan.is_some_and(|x| x.library && (s.kind().is_p2p() || !s.sources.is_empty() || x.web)) {
             options.push((Goal::Cloud, tf("onlyCloud", &[&name])));
+        }
+        if auto && g == Goal::Cloud {
+            g = Goal::Through;
         }
         widgets::field(ui, th, t("loadTo"), |ui| {
             if widgets::segments(ui, th, &mut g, &options) {
@@ -451,8 +487,11 @@ fn form(app: &App, ui: &mut Ui, s: &mut State, act: &mut Act) {
         });
         if g != Goal::Here {
             widgets::hint(ui, th, &if g == Goal::Cloud { t("keepCloudHint").into() } else { tf("viaCloudHint", &[&name]) });
-            let others: Vec<(String, String)> =
+            let mut others: Vec<(String, String)> =
                 app.settings.accounts.iter().map(|a| (a.id.clone(), app.account_name(&a.id))).collect();
+            if others.len() > 1 {
+                others.push((AUTO_ACCOUNT.into(), t("autoAccount").into()));
+            }
             if others.len() > 1 {
                 let mut a = p.to_owned();
                 widgets::field(ui, th, t("cloudAccount"), |ui| {
@@ -464,12 +503,17 @@ fn form(app: &App, ui: &mut Ui, s: &mut State, act: &mut Act) {
             if g == Goal::Cloud && plan.is_some_and(|x| x.airlock) {
                 widgets::toggle(ui, th, &mut s.airlock, t("airlock"), t("airlockHint"));
             }
+            widgets::toggle(ui, th, &mut s.cached_only, t("cachedOnly"), t("cachedOnlyHint"));
+            cache(app, ui, s, act);
         }
     } else if s.kind().is_p2p() {
         widgets::hint(ui, th, t("cloudTip"));
         if link(ui, th, t("addAccount")).clicked() {
             *act = Act::Settings("clouds");
         }
+    }
+    if s.probe.as_ref().is_some_and(|p| p.live) {
+        widgets::toggle(ui, th, &mut s.record, t("recordLive"), t("recordLiveHint"));
     }
     if let Some(f) = &film {
         settings::video_choice(ui, th, &mut s.video, &f.heights);
@@ -509,6 +553,28 @@ fn form(app: &App, ui: &mut Ui, s: &mut State, act: &mut Act) {
     }
     if s.more {
         more(app, ui, s);
+    }
+}
+
+/// Which services could hand it over at once.
+fn cache(app: &App, ui: &mut Ui, s: &State, act: &mut Act) {
+    let th = &app.th;
+    if s.count() != 1 || s.checking {
+        return;
+    }
+    if s.cached.is_empty() {
+        if link(ui, th, t("checkCache")).clicked() {
+            *act = Act::Availability;
+        }
+        return;
+    }
+    for a in &s.cached {
+        let (key, color) = match a.state {
+            CacheState::Cached => ("cache_cached", th.good),
+            CacheState::Missing => ("cache_missing", th.dim),
+            CacheState::Unknown => ("cache_unknown", th.dim),
+        };
+        widgets::colored(ui, &format!("{}: {}", app.account_name(&a.account), t(key)), color);
     }
 }
 
@@ -556,8 +622,8 @@ fn status(app: &App, ui: &mut Ui, s: &mut State, act: &mut Act) {
             let chosen: u64 = p.files.iter().zip(&s.wanted).filter(|f| *f.1).map(|f| f.0.size).sum();
             let total = if p.files.is_empty() { p.total } else { Some(chosen) };
             strong(ui, &if p.kind == Kind::Hls { t("stream").into() } else { total.map_or(t("unknownSize").into(), size) });
-            if s.cached {
-                widgets::colored(ui, &tf("cachedAt", &[&app.account_name(&app.settings.cloud_first)]), th.good);
+            if let Some(a) = s.cached.iter().find(|a| a.state == CacheState::Cached) {
+                widgets::colored(ui, &tf("cachedAt", &[&app.account_name(&a.account)]), th.good);
             }
             if p.kind.is_p2p() {
                 widgets::hint(ui, th, crate::shell::kind(p.kind));
@@ -572,8 +638,21 @@ fn status(app: &App, ui: &mut Ui, s: &mut State, act: &mut Act) {
                 widgets::hint(ui, th, t("noResume"));
             }
         }
-        if p.duplicate.is_some() {
-            widgets::colored(ui, t("duplicate"), th.bad);
+        if let Some(d) = &p.duplicate {
+            let key = match d.reason {
+                Reason::SameAddress => "dup_same-address",
+                Reason::SameTorrent => "dup_same-torrent",
+                Reason::SameChecksum => "dup_same-checksum",
+                Reason::SimilarAddress => "dup_similar-address",
+                Reason::FileExists => "dup_file-exists",
+                Reason::History => "dup_history",
+            };
+            widgets::colored(ui, t(key), if d.certain() { th.bad } else { th.dim });
+            if let Some(id) = d.id {
+                if link(ui, th, t("showExisting")).clicked() {
+                    *act = Act::Show(id);
+                }
+            }
         }
     });
 }
@@ -676,6 +755,19 @@ fn more(app: &App, ui: &mut Ui, s: &mut State) {
             widgets::field(ui, th, t("checksum"), |ui| widgets::input(ui, &mut s.checksum, ""));
         }
     }
+    widgets::halves(
+        ui,
+        |ui| {
+            widgets::field(ui, th, t("tags"), |ui| widgets::input(ui, &mut s.tags, t("tagsHint")));
+        },
+        |ui| {
+            widgets::field(ui, th, t("priority"), |ui| {
+                let list =
+                    [(Priority::Low, "priority_low"), (Priority::Normal, "priority_normal"), (Priority::High, "priority_high")];
+                widgets::select(ui, "priority", &mut s.priority, &list.map(|(p, k)| (p, t(k).to_owned())));
+            });
+        },
+    );
     widgets::toggle(ui, th, &mut s.private, t("incognito"), t("incognitoHint"));
     if before != (s.user.clone(), s.password.clone(), s.referer.clone(), s.route) {
         s.later();

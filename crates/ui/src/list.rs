@@ -8,7 +8,7 @@ use crate::{
     theme::{bold, regular},
     widgets::{self, icon_button, Look},
 };
-use downdraft_engine::{Id, Item, Kind, ScanState, Stage, Status, MAIN_QUEUE};
+use downdraft_engine::{Id, Item, Kind, Priority, ScanState, Stage, Status, MAIN_QUEUE};
 use eframe::egui::{self, pos2, vec2, Align, Key, Rect, Sense, Ui};
 
 const ROW: f32 = 66.0;
@@ -398,6 +398,28 @@ pub fn menu(app: &mut App, ui: &mut Ui) {
     let list = ids.clone();
     if entry(ui, open, t("prioritize")) {
         act = Some(Box::new(move |a| a.run(Ask::Prioritize { ids: list })));
+    }
+    for (priority, label) in
+        [(Priority::High, "priority_high"), (Priority::Normal, "priority_normal"), (Priority::Low, "priority_low")]
+    {
+        let list = ids.clone();
+        if entry(ui, open && rows.iter().any(|r| r.priority != priority), t(label)) {
+            act = Some(Box::new(move |a| a.run(Ask::SetPriority { ids: list, priority })));
+        }
+    }
+    let list = ids.clone();
+    let text = one.as_ref().map_or(String::new(), |r| r.tags.join(", "));
+    if entry(ui, true, t("editTags")) {
+        act = Some(Box::new(move |a| a.open(crate::app::Dialog::Tags { ids: list, text })));
+    }
+    let live: Vec<Id> = rows.iter().filter(|r| r.record && r.status == Status::Active).map(|r| r.id).collect();
+    if entry(ui, !live.is_empty(), t("stopRecording")) {
+        act = Some(Box::new(move |a| a.run(Ask::FinishRecording { ids: live })));
+    }
+    let list = ids.clone();
+    let packed = |r: &Item| ["zip", "7z", "rar", "tar", "gz", "001"].contains(&extension(&r.file_name).to_lowercase().as_str());
+    if entry(ui, finished && rows.iter().all(packed), t("unpackNow")) {
+        act = Some(Box::new(move |a| a.run(Ask::Unpack { ids: list })));
     }
     if open && app.queues.len() > 1 {
         for q in app.queues.iter().filter(|q| rows.iter().any(|r| r.queue != q.id)) {

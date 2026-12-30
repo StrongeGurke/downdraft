@@ -56,9 +56,21 @@ fn open(app: &AppHandle, mut p: Playing) -> Result<()> {
     let state = app.state::<App>();
     let settings = state.engine.settings();
     (p.language, p.light) = (settings.language, settings.theme == "light");
-    p.texts = ["cannotPlay", "quality", "original", "audioTrack", "subtitles", "no", "otherPlayer", "loading", "speed", "pip", "buffering"]
-        .map(|k| (k, t(k)))
-        .to_vec();
+    p.texts = [
+        "cannotPlay",
+        "quality",
+        "original",
+        "audioTrack",
+        "subtitles",
+        "no",
+        "otherPlayer",
+        "loading",
+        "speed",
+        "pip",
+        "buffering",
+    ]
+    .map(|k| (k, t(k)))
+    .to_vec();
     let title = format!("{} – Downdraft", p.name);
     *state.playing.lock().unwrap() = p;
     if let Some(w) = app.get_webview_window(LABEL) {

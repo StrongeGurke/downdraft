@@ -120,7 +120,7 @@ fn title_bar(app: &mut App, ui: &mut Ui, rect: Rect) {
 fn sidebar(app: &mut App, ui: &mut Ui) {
     let th = app.th;
     let height = ui.available_height();
-    let mut below = 44.0;
+    let mut below = 112.0;
     if app.update.version.is_some() && (app.update.ready || app.update.portable) {
         below += 62.0;
     }
@@ -189,6 +189,15 @@ fn sidebar(app: &mut App, ui: &mut Ui) {
             }
         }
         ui.add_space(8.0);
+    }
+    let (name, ink) = if app.focused { (t("focusOn"), th.accent) } else { (t("focusMode"), th.dim) };
+    if entry(app, &mut ui, "timer", ink, name, "", app.focused).on_hover_text(t("focusHint")).clicked() {
+        let on = !app.focused;
+        app.run(Ask::SetFocus { on });
+    }
+    let open = matches!(app.dialog, Some(Dialog::History(_)));
+    if entry(app, &mut ui, "chart-column", th.dim, t("historyPage"), "", open).clicked() {
+        app.open(Dialog::History(Box::default()));
     }
     let open = matches!(app.dialog, Some(Dialog::Settings(_)));
     if entry(app, &mut ui, "settings", th.dim, t("settings"), "", open).clicked() {

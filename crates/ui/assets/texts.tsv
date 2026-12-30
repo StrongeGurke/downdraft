@@ -554,4 +554,124 @@ yes	Yes	Ja
 zipLink	Copy ZIP link	ZIP-Link kopieren
 buffering	Buffering	Puffert
 pip	Picture in picture	Bild in Bild
-speed	Speed	Tempo
+historyPage	History and statistics	Verlauf und Statistik
+overview	Overview	Übersicht
+finished	Downloads	Downloads
+period	Period	Zeitraum
+periodDay	Today	Heute
+periodWeek	7 days	7 Tage
+periodMonth	30 days	30 Tage
+periodAll	All time	Gesamt
+totalData	Data loaded	Geladene Daten
+byDomain	By website	Nach Website
+byQueue	By queue	Nach Warteschlange
+byType	By type	Nach Art
+perDay	Per day	Pro Tag
+lastMinute	Speed in the last minute	Geschwindigkeit der letzten Minute
+historyEmpty	Nothing has been finished yet.	Noch ist nichts fertig geworden.
+historyOff	The history is turned off in the settings.	Der Verlauf ist in den Einstellungen ausgeschaltet.
+onlyOk	Successful	Erfolgreich
+onlyFailed	Failed	Fehlgeschlagen
+loadAgain	Load again	Erneut laden
+forget	Remove from history	Aus dem Verlauf entfernen
+clearHistory	Clear history	Verlauf leeren
+clearHistoryBody	The list is emptied. Downloaded files stay where they are.	Die Liste wird geleert. Geladene Dateien bleiben erhalten.
+exportCsv	Export CSV	Als CSV speichern
+exportJson	Export JSON	Als JSON speichern
+exported	Saved.	Gespeichert.
+exportHint	The export holds no addresses, folders or sign-ins.	Die Datei enthält keine Adressen, Ordner oder Anmeldedaten.
+andMore	{0} more, narrow the search	{0} weitere, Suche eingrenzen
+focusPage	Focus and profiles	Fokus und Profile
+focusMode	Focus mode	Fokusmodus
+focusOn	Focus mode is on	Fokusmodus ist an
+focusHint	Slows downloads down while you need the line. Turning it off restores everything.	Bremst Downloads, solange du die Leitung brauchst. Beim Ausschalten gilt wieder alles wie vorher.
+focusFullscreen	Turn on while a program fills the screen	Einschalten, wenn ein Programm den Bildschirm füllt
+focusBattery	Turn on while on battery	Einschalten im Akkubetrieb
+focusLimit	Speed in focus mode (KiB/s, 0 = as usual)	Tempo im Fokusmodus (KiB/s, 0 = wie sonst)
+focusActive	Downloads at once	Downloads gleichzeitig
+focusHold	Let downloads with low priority wait	Downloads mit niedriger Priorität warten lassen
+profiles	Profiles	Profile
+profilesHint	A profile holds speed, connections and routes. Applying it changes those settings.	Ein Profil hält Tempo, Verbindungen und Routen fest. Anwenden ändert diese Einstellungen.
+saveProfile	Save current settings as profile	Aktuelle Einstellungen als Profil speichern
+apply	Apply	Anwenden
+applied	Profile applied.	Profil angewendet.
+profileName	Name of the profile	Name des Profils
+preset_normal	Normal	Normal
+preset_gaming	Gaming	Spielen
+preset_fast	High speed	Höchstes Tempo
+preset_private	Privacy	Privatsphäre
+preset_low	Low bandwidth	Wenig Bandbreite
+autoConnections	Choose the number of connections automatically	Anzahl der Verbindungen automatisch wählen
+autoConnectionsHint	More connections are added only while they make a download faster.	Weitere Verbindungen kommen nur dazu, solange sie den Download schneller machen.
+maxConnections	Most connections per file	Höchstens Verbindungen pro Datei
+learnHosts	Remember what worked for each website	Merken, was je Website funktioniert hat
+learnedHosts	{0} websites remembered	{0} Websites gemerkt
+forgetHosts	Forget them	Vergessen
+hostRules	Limits for websites	Grenzen für Websites
+addRule	Add website	Website hinzufügen
+host	Website	Website
+limitKib	Speed limit (KiB/s, 0 = none)	Tempolimit (KiB/s, 0 = keins)
+recordHours	Longest recording of a live stream (hours)	Längste Aufnahme eines Livestreams (Stunden)
+queueLimit	Speed limit of this queue (KiB/s, 0 = none)	Tempolimit der Warteschlange (KiB/s, 0 = keins)
+cachedOnly	Only take what the service already has	Nur laden, was der Dienst schon hat
+cachedOnlyHint	Nothing new is downloaded in the cloud. Services that cannot say are not used.	In der Cloud wird nichts neu geladen. Dienste ohne Auskunft werden nicht verwendet.
+autoAccount	Best available	Bester verfügbarer
+checkCache	Ask services whether they have it	Bei den Diensten nachfragen
+cache_cached	available at once	sofort verfügbar
+cache_missing	not in the cache	nicht im Cache
+cache_unknown	unknown	unbekannt
+keepHistory	Keep a history of finished downloads	Verlauf abgeschlossener Downloads führen
+keepHistoryHint	Stays on this computer. Private downloads are never in it.	Bleibt auf diesem Computer. Private Downloads stehen nie darin.
+backupTitle	Backup	Sicherung
+backupHint	Settings, queues, types and rules. Passwords and keys are never included.	Einstellungen, Warteschlangen, Arten und Regeln. Passwörter und Schlüssel sind nie dabei.
+backupSave	Save backup	Sicherung speichern
+backupLoad	Restore backup	Sicherung einspielen
+importBody	Queues: {0}, accounts: {1}, servers: {2}, sources: {3}, types: {4}, profiles: {5}	Warteschlangen: {0}, Konten: {1}, Server: {2}, Quellen: {3}, Arten: {4}, Profile: {5}
+importChanges	Changes: {0}	Ändert sich: {0}
+importSafe	The current state is saved first. Passwords have to be entered again on a new computer.	Der jetzige Stand wird vorher gesichert. Auf einem neuen Computer müssen Passwörter neu eingegeben werden.
+imported	Backup restored.	Sicherung eingespielt.
+restore	Restore	Einspielen
+removeArchive	Move the archive to the recycle bin after unpacking	Archiv nach dem Entpacken in den Papierkorb
+unpackLimit	Largest unpacked size (GiB)	Größte entpackte Größe (GiB)
+unpackFiles	Most files in an archive	Höchstens Dateien in einem Archiv
+diagnose	Diagnose	Diagnose
+routeReady	ready	bereit
+routeExit	Visible address: {0}	Sichtbare Adresse: {0}
+routeInterface	Adapter: {0}	Adapter: {0}
+routeProxy	Proxy: {0}	Proxy: {0}
+routeSystemProxy	The proxy of Windows applies	Der Proxy von Windows gilt
+routeDns	Names are looked up by: {0}	Namen löst auf: {0}
+dns_system	Windows	Windows
+dns_vpn	the VPN	das VPN
+dns_proxy	the proxy	der Proxy
+dns_tor	Tor	Tor
+securityTitle	Security at a glance	Sicherheit im Überblick
+secRoute	Downloads: {0}, torrents and Usenet: {1}	Downloads: {0}, Torrents und Usenet: {1}
+secScan	Defender scan: {0}	Defender-Prüfung: {0}
+secNoScanner	Windows offers no virus scanner here.	Windows bietet hier keinen Virenscanner.
+secVt_off	VirusTotal is not asked.	VirusTotal wird nicht gefragt.
+secVt_lookup	VirusTotal only gets the checksum.	VirusTotal bekommt nur die Prüfsumme.
+secVt_upload	Unknown files are uploaded to VirusTotal.	Unbekannte Dateien werden zu VirusTotal hochgeladen.
+secHttps	Unencrypted addresses are refused.	Unverschlüsselte Adressen werden abgelehnt.
+secHttp	Unencrypted addresses are allowed.	Unverschlüsselte Adressen sind erlaubt.
+secOpen	Programs are never opened without asking; downloads keep their mark from the internet.	Programme werden nie ohne Nachfrage geöffnet; Downloads behalten ihre Internet-Kennzeichnung.
+priority	Priority	Priorität
+priority_low	Low priority	Niedrige Priorität
+priority_normal	Normal priority	Normale Priorität
+priority_high	High priority	Hohe Priorität
+editTags	Tags…	Tags…
+stopRecording	Stop recording and keep it	Aufnahme beenden und behalten
+unpackNow	Unpack	Entpacken
+recordLive	Record this live stream	Diesen Livestream aufnehmen
+recordLiveHint	Runs until the stream ends or you stop it.	Läuft, bis der Stream endet oder du ihn beendest.
+dup_same-address	This address is already in the list.	Diese Adresse ist schon in der Liste.
+dup_same-torrent	This torrent is already in the list.	Dieser Torrent ist schon in der Liste.
+dup_same-checksum	A file with this checksum is already there.	Eine Datei mit dieser Prüfsumme ist schon da.
+dup_similar-address	A very similar address is in the list, possibly the same file.	Eine sehr ähnliche Adresse ist in der Liste, vielleicht dieselbe Datei.
+dup_file-exists	A file of this name exists; the new one gets another name.	Eine Datei mit diesem Namen existiert; die neue bekommt einen anderen.
+dup_history	You have downloaded this before.	Das hast du schon einmal heruntergeladen.
+showExisting	Show it	Anzeigen
+e_uncached	The service does not have it in its cache, and only cached files are allowed.	Der Dienst hat es nicht im Cache, und nur Gespeichertes ist erlaubt.
+e_cacheUnknown	No service can say whether it is cached, so nothing was started.	Kein Dienst kann sagen, ob es im Cache ist, deshalb wurde nichts gestartet.
+e_archive	The archive was not unpacked because it is unsafe or too large.	Das Archiv wurde nicht entpackt, weil es unsicher oder zu groß ist.
+onlyAll	All	Alle
