@@ -662,9 +662,16 @@ fn backup(app: &mut App, ui: &mut Ui) {
     let th = app.th;
     title(ui, t("backupTitle"));
     hint(ui, &th, t("backupHint"));
+    // Kept only while it is typed.
+    let id = egui::Id::unique("backup-password");
+    let mut password = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
+    field(ui, &th, t("backupPassword"), |ui| widgets::password(ui, &mut password, t("backupPasswordHint")));
+    ui.data_mut(|d| d.insert_temp(id, password.clone()));
+    let usable = password.is_empty() || password.chars().count() >= 10;
     ui.horizontal(|ui| {
-        if button(ui, &th, "", t("backupSave"), Look::Plain).clicked() {
-            app.ask(Ask::ExportBackup, |app, text: String| {
+        if ui.add_enabled_ui(usable, |ui| button(ui, &th, "", t("backupSave"), Look::Plain)).inner.clicked() {
+            ui.data_mut(|d| d.remove::<String>(id));
+            app.ask(Ask::ExportBackup { password }, |app, text: String| {
                 if let Some(file) = rfd::FileDialog::new().set_file_name("downdraft-backup.json").save_file() {
                     match std::fs::write(file, text) {
                         Ok(()) => app.notify(t("exported").into(), Tone::Good, None),
@@ -680,7 +687,7 @@ fn backup(app: &mut App, ui: &mut Ui) {
                 match small.then(|| std::fs::read_to_string(&file)) {
                     Some(Ok(text)) => {
                         app.ask(Ask::PreviewBackup { text: text.clone() }, move |app, preview: BackupPreview| {
-                            app.open(crate::app::Dialog::Import { text, preview });
+                            app.open(crate::app::Dialog::Import { text, preview, password: String::new() });
                         });
                     }
                     _ => app.notify(failure("invalid", ""), Tone::Bad, None),

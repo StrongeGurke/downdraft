@@ -28,7 +28,7 @@ The interface is native: no browser engine, drawn by the graphics card, open in 
 - **Reliable resume**, checked against size, ETag and modification date, and expired links can be replaced.
 - **HLS video streams** (`.m3u8`), including AES-128, saved as a single file. Separate audio tracks are joined with FFmpeg,
   subtitles are saved beside the video, and live streams can be recorded.
-- **Tags, priorities and profiles**, a backup of your settings without any password, and safe unpacking that refuses
+- **Tags, priorities and profiles**, a backup of your settings (keys only if you give them a password of their own), and safe unpacking that refuses
   archives which would leave their folder or fill the disk.
 - **Queues, schedules and speed limits**, batch downloads from lists or ranges such as `file[001-250].zip`.
 - **Metadata and logos**: every download shows where it comes from. Logos of well-known sites are included, others can be fetched from

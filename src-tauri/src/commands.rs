@@ -48,13 +48,13 @@ async fn run(app: &AppHandle, ask: Ask) -> Result<Value> {
         Ask::ClearHosts => json(e.clear_host_profiles()),
         Ask::Availability { url, source } => json(e.availability(&url, source.as_deref()).await?),
         Ask::Diagnose { route } => json(e.diagnose(route).await),
-        Ask::ExportBackup => json(e.export_backup()),
+        Ask::ExportBackup { password } => json(e.export_backup(&password)?),
         Ask::UpdateVideoTool => json(e.update_video_tool().await?),
         Ask::Boost { minutes } => json(e.boost(minutes)),
         Ask::DiskSpace => json(e.disk_space()),
         Ask::PreviewBackup { text } => json(e.preview_backup(&text)?),
-        Ask::ImportBackup { text } => {
-            e.import_backup(&text)?;
+        Ask::ImportBackup { text, password } => {
+            e.import_backup(&text, &password)?;
             // Autostart and the like follow the restored settings.
             json(set_settings(app, e.settings())?)
         }

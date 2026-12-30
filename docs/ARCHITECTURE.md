@@ -26,7 +26,7 @@ player/           page of the small player window
 | `duplicates.rs` | whether something has been downloaded before |
 | `archive.rs` | checks archives before 7-Zip unpacks them, and watches them while it does |
 | `power.rs` | full screen and battery, for focus mode |
-| `backup.rs` | settings and queues as a file, never credentials |
+| `backup.rs` | settings and queues as a file, credentials only encrypted with a password |
 | `hls.rs` | playlists, parallel media segments, AES-128 |
 | `torrent/` | torrents with librqbit, one session per download |
 | `usenet/` | NZB, NNTP, yEnc, PAR2 and unpacking |

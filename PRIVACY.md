@@ -13,8 +13,8 @@ the list after some days or on exit, and private downloads never stay in it.
 The history of finished downloads (turn it off under Settings, General) and what has worked for each website (Settings, Transfers)
 stay in the same folder. Neither holds cookies, passwords or keys, addresses in the history are stripped of parts that look like
 one, and private downloads are in neither. Both follow "remove after some days" and "clear on exit" for the history. An export of
-the history contains no addresses and no folders. A backup contains your settings, but no passwords, keys, cookies or proxy
-sign-in.
+the history contains no addresses and no folders. A backup contains your settings, but no cookies and no proxy
+sign-in. Keys and passwords are only in it if you type a password for them, and then encrypted with that password.
 
 ## Whom Downdraft contacts
 

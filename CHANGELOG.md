@@ -15,7 +15,7 @@ Release notes of each version are in [docs/releases](docs/releases).
 - Cached-only mode and a cache check across TorBox, Premiumize.me and Offcloud.
 - HLS with separate audio and subtitles, recording of live streams.
 - Checks before and while unpacking, optional removal of the archive, unpacking again on request.
-- Backup and restore without credentials, diagnosis of routes, a security overview.
+- Backup and restore, keys and passwords only encrypted with a password of your own, diagnosis of routes, a security overview.
 - Extension 0.4.0: rules per website, media list with selection, more context menus.
 - Player: keyboard shortcuts, speed, picture in picture, buffering, resume position.
 - Player: subtitle files beside a video or chosen by hand, subtitle size and background, choice of the sound track.

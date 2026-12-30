@@ -518,3 +518,23 @@ async fn a_boost_lifts_limit_and_focus_for_a_while() {
     e.boost(0);
     assert!(e.focused() && e.boost_left() == 0);
 }
+
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_move_to_another_installation_only_with_their_password() {
+    let (_s, _d, old) = setup().await;
+    let mut x = old.settings();
+    x.accounts.push(Account { id: "a".into(), provider: "torbox".into(), ..Account::default() });
+    old.set_settings(x).unwrap();
+    old.set_secret("account:a", "key-of-mine").unwrap();
+    let file = old.export_backup("a password of mine").unwrap();
+    assert!(!file.contains("key-of-mine"));
+
+    let (_s2, _d2, new) = setup().await;
+    assert!(new.import_backup(&file, "a password of yours").is_err());
+    assert!(new.settings().accounts.is_empty() && new.secrets().is_empty());
+    new.import_backup(&file, "").unwrap();
+    assert!(new.secrets().is_empty());
+    new.import_backup(&file, "a password of mine").unwrap();
+    assert_eq!(new.secrets(), ["account:a"]);
+}

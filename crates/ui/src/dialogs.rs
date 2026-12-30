@@ -115,20 +115,36 @@ fn one(app: &mut App, ctx: &egui::Context, d: &mut Dialog) {
                 app.close();
             }
         }
-        Dialog::Import { text, preview } => {
+        Dialog::Import { text, preview, password } => {
             let p = preview;
             let counts = [p.queues, p.accounts, p.servers, p.indexers, p.categories, p.presets].map(|n| n.to_string());
-            let mut body = tf("importBody", &counts.each_ref().map(String::as_str));
+            let mut explain = tf("importBody", &counts.each_ref().map(String::as_str));
             if !p.changes.is_empty() {
-                body = format!("{body}\n{}", tf("importChanges", &[&p.changes.join(", ")]));
+                explain = format!("{explain}\n{}", tf("importChanges", &[&p.changes.join(", ")]));
             }
-            body = format!("{body}\n{}", t("importSafe"));
-            if confirm(app, ctx, t("backupLoad"), &body, t("restore")) {
-                let ask = Ask::ImportBackup { text: text.clone() };
+            explain = format!("{explain}\n{}", t("importSafe"));
+            let (th, keys) = (app.th, p.secrets);
+            let mut go = false;
+            let end = modal(app, ctx, t("backupLoad"), 460.0, |ui| {
+                body(ui, |ui| {
+                    widgets::hint(ui, &th, &explain);
+                    if keys {
+                        widgets::hint(ui, &th, t("importKeys"));
+                        widgets::password(ui, password, t("backupPasswordOld"));
+                    }
+                });
+                foot(ui, |ui| go = button(ui, &th, "", t("restore"), Look::Main).clicked());
+            });
+            if go {
+                let ask = Ask::ImportBackup { text: text.clone(), password: password.clone() };
+                // With a wrong password the dialog stays, nothing was changed.
                 app.ask(ask, |app, _: serde_json::Value| {
+                    app.close();
                     app.reload();
                     app.notify(t("imported").into(), Tone::Good, None);
                 });
+            } else if end {
+                app.close();
             }
         }
         Dialog::Feeds(s) => cloud::feeds(app, ctx, s),

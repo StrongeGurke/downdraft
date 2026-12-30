@@ -203,8 +203,17 @@ impl Engine {
 
     // ---- backup -----------------------------------------------------------
 
-    pub fn export_backup(&self) -> String {
-        backup::write(&self.settings(), &self.queues())
+    /// The configuration as a file. With a password it also carries the keys
+    /// and passwords, encrypted with it.
+    pub fn export_backup(&self, password: &str) -> Result<String> {
+        let settings = self.settings();
+        let secrets = if password.is_empty() {
+            None
+        } else {
+            let vault = self.lock().vault.clone();
+            Some(backup::seal(&vault, &settings, password)?)
+        };
+        Ok(backup::write(&settings, &self.queues(), secrets))
     }
 
     pub fn preview_backup(&self, text: &str) -> Result<backup::Preview> {
@@ -212,16 +221,22 @@ impl Engine {
     }
 
     /// Applies a backup. The configuration of before is kept as a file in the
-    /// data folder.
-    pub fn import_backup(&self, text: &str) -> Result<()> {
+    /// data folder. Keys and passwords are only taken over with their password.
+    pub fn import_backup(&self, text: &str, password: &str) -> Result<()> {
         let (settings, queues) = backup::read(text, &self.settings())?;
+        // A wrong password must not leave half of it applied.
+        let keys = if password.is_empty() { Default::default() } else { backup::open(text, password)? };
         let folder = self.data.join("backups");
         std::fs::create_dir_all(&folder)?;
         let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S-%3f");
-        std::fs::write(folder.join(format!("before-import-{stamp}.json")), self.export_backup())?;
+        std::fs::write(folder.join(format!("before-import-{stamp}.json")), self.export_backup("")?)?;
         self.set_settings(settings)?;
         for queue in queues {
             self.save_queue(queue);
+        }
+        let settings = self.settings();
+        for (key, value) in keys.iter().filter(|(k, _)| backup::belongs(k, &settings)) {
+            self.set_secret(key, value)?;
         }
         Ok(())
     }

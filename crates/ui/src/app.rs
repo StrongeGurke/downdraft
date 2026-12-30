@@ -38,7 +38,7 @@ pub enum Dialog {
     History(Box<history::State>),
     Tags { ids: Vec<Id>, text: String },
     ClearHistory,
-    Import { text: String, preview: BackupPreview },
+    Import { text: String, preview: BackupPreview, password: String },
     Remove { ids: Vec<Id>, files: bool },
     Address { id: Id, text: String },
     Password { id: Id, user: String, password: String },

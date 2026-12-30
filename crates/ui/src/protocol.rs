@@ -52,7 +52,9 @@ pub enum Ask {
     Diagnose {
         route: Route,
     },
-    ExportBackup,
+    ExportBackup {
+        password: String,
+    },
     UpdateVideoTool,
     Boost {
         minutes: u32,
@@ -63,6 +65,7 @@ pub enum Ask {
     },
     ImportBackup {
         text: String,
+        password: String,
     },
     /// The window goes away. Its place is kept for the next one.
     Closing {

@@ -623,7 +623,7 @@ cache_unknown	unknown	unbekannt
 keepHistory	Keep a history of finished downloads	Verlauf abgeschlossener Downloads führen
 keepHistoryHint	Stays on this computer. Private downloads are never in it.	Bleibt auf diesem Computer. Private Downloads stehen nie darin.
 backupTitle	Backup	Sicherung
-backupHint	Settings, queues, types and rules. Passwords and keys are never included.	Einstellungen, Warteschlangen, Arten und Regeln. Passwörter und Schlüssel sind nie dabei.
+backupHint	Settings, queues, types and rules. Passwords and keys are only included if you set a password for them below.	Einstellungen, Warteschlangen, Arten und Regeln. Passwörter und Schlüssel sind nur dabei, wenn du unten ein Passwort dafür setzt.
 backupSave	Save backup	Sicherung speichern
 backupLoad	Restore backup	Sicherung einspielen
 importBody	Queues: {0}, accounts: {1}, servers: {2}, sources: {3}, types: {4}, profiles: {5}	Warteschlangen: {0}, Konten: {1}, Server: {2}, Quellen: {3}, Arten: {4}, Profile: {5}
@@ -693,3 +693,7 @@ freeSpace	Free on the download drive	Frei auf dem Download-Laufwerk
 onThisPc	Finished downloads on this PC	Fertige Downloads auf diesem PC
 allAccounts	All accounts	Alle Konten
 cloudRunning	In progress	In Arbeit
+backupPassword	Password for keys (optional)	Passwort für Schlüssel (optional)
+backupPasswordHint	At least 10 characters	Mindestens 10 Zeichen
+backupPasswordOld	Password of the backup	Passwort der Sicherung
+importKeys	This backup carries encrypted keys and passwords. Leave the password empty to skip them.	Diese Sicherung enthält verschlüsselte Schlüssel und Passwörter. Ohne Passwort werden sie nicht übernommen.
