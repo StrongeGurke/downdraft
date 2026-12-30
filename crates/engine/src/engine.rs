@@ -1,11 +1,17 @@
 use crate::{
-    bundle, file, geo, hls,
+    archive, bundle,
+    duplicates::{self, Duplicate, Wanted},
+    file, geo,
+    history::{self, History, Record, Summary},
+    hls,
+    hosts::{HostProfile, Hosts as Learned, Observation},
     http::{self, Meta, Spec},
     job::{self, Ctx, Live, Outcome},
-    limiter::Limiter,
+    limiter::{fair_shares, Limiter},
     logos,
     model::*,
     net::{tor::Tor, RouteConfig, Router},
+    power,
     providers::{self, Remote},
     schedule,
     secret::Vault,
@@ -19,7 +25,10 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{atomic::Ordering::Relaxed, Arc, Mutex, MutexGuard, Weak},
+    sync::{
+        atomic::{AtomicBool, Ordering::Relaxed},
+        Arc, Mutex, MutexGuard, Weak,
+    },
     time::{Duration, Instant},
 };
 use tokio::sync::broadcast;
@@ -61,6 +70,9 @@ pub struct NewDownload {
     pub seed: Option<SeedRule>,
     /// Page this was found on, for its logo.
     pub site: String,
+    pub tags: Vec<String>,
+    pub priority: Priority,
+    pub cached_only: Option<bool>,
     #[serde(flatten)]
     pub secrets: Secrets,
 }
@@ -83,8 +95,8 @@ pub struct Probe {
     pub kind: Kind,
     pub category: String,
     pub dir: PathBuf,
-    /// An existing entry for the same address.
-    pub duplicate: Option<Id>,
+    /// Signs that this has been loaded before.
+    pub duplicate: Option<Duplicate>,
     /// Contents of a torrent or NZB, and the file itself for adding it.
     pub files: Vec<FileEntry>,
     pub source: Option<String>,
@@ -148,6 +160,12 @@ impl Inner {
 }
 
 pub struct Engine {
+    history: History,
+    learned: Learned,
+    /// Limits that several downloads share, per queue and per site.
+    shared_limits: Mutex<HashMap<String, Arc<Limiter>>>,
+    /// The focus mode has turned itself on.
+    focus_auto: AtomicBool,
     me: Weak<Engine>,
     /// Lets callers outside the runtime start downloads.
     runtime: tokio::runtime::Handle,
@@ -196,6 +214,10 @@ impl Engine {
         let client = http::build_client(&settings, None)?;
         let net = Router::new(RouteConfig::from(&settings), Tor::new(data.join("components").join("tor")));
         let engine = Arc::new_cyclic(|me| Self {
+            history: History::load(data.join("history.json")),
+            learned: Learned::load(data.join("hosts.json")),
+            shared_limits: Mutex::default(),
+            focus_auto: AtomicBool::new(false),
             me: me.clone(),
             runtime: tokio::runtime::Handle::current(),
             limiter: Arc::new(Limiter::new(settings.effective_limit())),
@@ -224,6 +246,8 @@ impl Engine {
             wake: tokio::sync::Notify::new(),
         });
         engine.check_schedules();
+        engine.check_focus();
+        engine.apply_limits(&engine.lock());
         engine.pump();
         engine.forget_sources();
         engine.pump_seeds();
@@ -285,7 +309,7 @@ impl Engine {
             let new = NewDownload { source: Some(STANDARD.encode(&bytes)), url: String::new(), ..new.clone() };
             return Ok(self.probe_files(&make_item(new, 0, &settings)?.0, Some(bytes)));
         }
-        let (tools, duplicate) = (self.components_dir(), self.find_duplicate(&item.url));
+        let (tools, duplicate) = (self.components_dir(), self.find_duplicate(&item, None));
         let watch = |found: video::Found| {
             let options = new.video.as_ref().unwrap_or(&settings.video);
             let category = if options.quality == "audio" { "audio" } else { "video" };
@@ -296,7 +320,7 @@ impl Engine {
                 kind: Kind::Video,
                 dir: settings.dir_for(category),
                 category: category.into(),
-                duplicate,
+                duplicate: duplicate.clone(),
                 page: true,
                 video: Some(found),
                 ..Probe::default()
@@ -341,14 +365,16 @@ impl Engine {
         }
         drop(resp);
         let category = settings.category_of(&name).to_owned();
+        let dir = if item.auto_dir { settings.dir_for(&category) } else { item.dir.clone() };
+        let target = meta.total.filter(|_| !meta.hls).map(|size| (dir.join(&name), size));
         Ok(Probe {
             total: meta.total.filter(|_| !meta.hls),
             resumable: meta.resumable || meta.hls,
             kind: if meta.hls { Kind::Hls } else { Kind::Http },
-            dir: settings.dir_for(&category),
+            duplicate: self.find_duplicate(&item, target),
+            dir,
             category,
             file_name: name,
-            duplicate: self.find_duplicate(&item.url),
             page,
             ..Probe::default()
         })
@@ -364,7 +390,7 @@ impl Engine {
             kind: item.kind,
             dir: settings.dir_for(&category),
             category,
-            duplicate: self.find_duplicate(&item.url),
+            duplicate: self.find_duplicate(item, None),
             files: item.files.clone(),
             source: source.map(|s| STANDARD.encode(s)),
             page: false,
@@ -374,10 +400,10 @@ impl Engine {
         }
     }
 
-    fn find_duplicate(&self, url: &str) -> Option<Id> {
-        let hash = |u: &str| if u.starts_with("magnet:") { torrent::info_hash(u).ok() } else { None };
-        let wanted = hash(url);
-        self.lock().items.iter().find(|x| x.url == url || (wanted.is_some() && hash(&x.url) == wanted)).map(|x| x.id)
+    fn find_duplicate(&self, item: &Item, target: Option<(PathBuf, u64)>) -> Option<Duplicate> {
+        let wanted = Wanted { url: &item.url, checksum: item.checksum.as_deref(), target };
+        let items = self.lock().items.clone();
+        duplicates::find(&wanted, &items, |which| self.history.find(which))
     }
 
     /// Adds downloads in one go; invalid entries are rejected as a whole.
@@ -466,6 +492,8 @@ impl Engine {
                 category,
                 total: Some(entry.size).filter(|&s| s > 0),
                 queue: like.queue.clone(),
+                tags: like.tags.clone(),
+                priority: like.priority,
                 connections: like.connections,
                 speed_limit: like.speed_limit,
                 route: like.route,
@@ -487,6 +515,7 @@ impl Engine {
         for item in i.items.iter_mut().filter(|x| ids.contains(&x.id)) {
             if item.status == Status::Completed && !item.moved && item.path().exists() {
                 item.upload = Some(destination.into());
+                item.unpack = false;
                 item.status = Status::Queued;
                 item.forced = true;
                 self.emit_item(item);
@@ -496,6 +525,150 @@ impl Engine {
         drop(i);
         self.pump();
         Ok(())
+    }
+
+    /// Unpacks a finished archive again, for example with a password that was
+    /// missing before. The download itself is not repeated.
+    pub fn unpack(&self, ids: &[Id]) -> Result<()> {
+        let mut i = self.lock();
+        for item in i.items.iter_mut().filter(|x| ids.contains(&x.id)) {
+            if item.status == Status::Completed && !item.moved && archive::is_first_volume(&item.path()) {
+                item.unpack = true;
+                item.error = None;
+                item.status = Status::Queued;
+                item.forced = true;
+                self.emit_item(item);
+            }
+        }
+        i.dirty = true;
+        drop(i);
+        self.pump();
+        Ok(())
+    }
+
+    /// Replaces the tags of downloads.
+    pub fn set_tags(&self, ids: &[Id], tags: &[String]) {
+        let tags = clean_tags(tags);
+        for &id in ids {
+            self.update_item(id, |x| x.tags = tags.clone());
+        }
+    }
+
+    pub fn set_priority(&self, ids: &[Id], priority: Priority) {
+        for &id in ids {
+            self.update_item(id, |x| x.priority = priority);
+        }
+        self.pump();
+    }
+
+    // ---- history ------------------------------------------------------------
+
+    /// Oldest first.
+    pub fn history(&self) -> Vec<Record> {
+        self.history.all()
+    }
+
+    pub fn summary(&self, since: i64) -> Summary {
+        history::summarize(&self.history.all(), since)
+    }
+
+    pub fn export_history(&self, csv: bool) -> String {
+        history::export(&self.history.all(), csv)
+    }
+
+    /// Removes entries from the history, never files.
+    pub fn forget_history(&self, numbers: &[u64]) {
+        self.history.retain(|r| !numbers.contains(&r.number));
+    }
+
+    pub fn clear_history(&self) {
+        self.history.clear();
+    }
+
+    /// What has been learned about servers.
+    pub fn host_profiles(&self) -> Vec<(String, HostProfile)> {
+        self.learned.all()
+    }
+
+    pub fn clear_host_profiles(&self) {
+        self.learned.clear();
+    }
+
+    // ---- focus --------------------------------------------------------------
+
+    pub fn focused(&self) -> bool {
+        self.lock().settings.focus.active || self.focus_auto.load(Relaxed)
+    }
+
+    /// Turns the focus mode on or off by hand.
+    pub fn set_focus(&self, on: bool) {
+        let mut s = self.settings();
+        s.focus.active = on;
+        // The same folder and proxy as before, so nothing can be refused.
+        let _ = self.set_settings(s);
+    }
+
+    /// The settings as they apply right now.
+    fn current(&self, i: &Inner) -> Settings {
+        if i.settings.focus.active || self.focus_auto.load(Relaxed) {
+            i.settings.focused()
+        } else {
+            i.settings.clone()
+        }
+    }
+
+    fn check_focus(&self) {
+        let focus = self.lock().settings.focus.clone();
+        let on = focus.fullscreen && power::fullscreen() || focus.battery && power::on_battery();
+        if self.focus_auto.swap(on, Relaxed) == on || focus.active {
+            return;
+        }
+        self.focus_changed(on);
+    }
+
+    fn focus_changed(&self, on: bool) {
+        let mut i = self.lock();
+        self.apply_limits(&i);
+        // Running ones that have to wait now go back into the queue.
+        let (current, hold) = (self.current(&i), on && i.settings.focus.hold_low);
+        let mut active: Vec<&Item> =
+            i.items.iter().filter(|x| !x.forced && x.kind != Kind::Remote && i.running.contains_key(&x.id)).collect();
+        active.sort_by_key(|x| std::cmp::Reverse(x.priority.weight()));
+        let mut kept = 0;
+        let mut out = Vec::new();
+        for x in active {
+            if hold && x.priority == Priority::Low || kept >= current.max_active {
+                out.push(x.id);
+            } else {
+                kept += 1;
+            }
+        }
+        for r in i.running.values() {
+            r.live.cap.store(if on { current.max_connections.max(1) } else { 0 }, Relaxed);
+        }
+        i.dirty = true;
+        drop(i);
+        self.emit(Event::Focus(on));
+        self.halt(&out, Status::Queued);
+    }
+
+    /// Sets the limits that all downloads share.
+    fn apply_limits(&self, i: &Inner) {
+        self.limiter.set_rate(self.current(i).effective_limit());
+        for (key, limiter) in self.shared_limits.lock().unwrap().iter() {
+            let rate = match key.split_at(2) {
+                ("q:", id) => i.queues.iter().find(|q| q.id == id).map(|q| q.speed_limit),
+                (_, host) => i.settings.host_rules.iter().find(|r| r.host == host).map(|r| r.speed_limit),
+            };
+            limiter.set_rate(rate.unwrap_or(0));
+        }
+    }
+
+    fn shared_limit(&self, key: String, rate: u64) -> Arc<Limiter> {
+        let mut limits = self.shared_limits.lock().unwrap();
+        let limiter = limits.entry(key).or_insert_with(|| Arc::new(Limiter::new(rate))).clone();
+        limiter.set_rate(rate);
+        limiter
     }
 
     pub(crate) fn sources(&self) -> PathBuf {
@@ -1014,6 +1187,7 @@ impl Engine {
             }
             None => i.queues.push(queue),
         }
+        self.apply_limits(&i);
         self.queues_changed(i);
         self.check_schedules();
         self.pump();
@@ -1055,6 +1229,7 @@ impl Engine {
     pub fn set_settings(&self, mut s: Settings) -> Result<()> {
         s.max_active = s.max_active.clamp(1, 32);
         s.connections = s.connections.clamp(1, MAX_CONNECTIONS);
+        s.max_connections = s.max_connections.clamp(1, MAX_CONNECTIONS);
         s.retries = s.retries.min(100);
         if !s.download_dir.is_absolute() {
             return Err(Error::Invalid("the download folder must be an absolute path"));
@@ -1082,7 +1257,7 @@ impl Engine {
         if s.use_system_proxy != i.settings.use_system_proxy || s.privacy.https_only != i.settings.privacy.https_only {
             i.client = client;
         }
-        self.limiter.set_rate(s.effective_limit());
+        let was = i.settings.focus.active || self.focus_auto.load(Relaxed);
         // Sharing goes on with the new rules and above all the new route.
         let (a, b) = (&s, &i.settings);
         if (a.p2p_route, &a.vpn_interface, &a.proxy_url) != (b.p2p_route, &b.vpn_interface, &b.proxy_url)
@@ -1092,8 +1267,13 @@ impl Engine {
         }
         i.settings = s.clone();
         i.dirty = true;
+        self.apply_limits(&i);
         drop(i);
         self.emit(Event::Settings(Box::new(s)));
+        self.check_focus();
+        if self.focused() != was {
+            self.focus_changed(!was);
+        }
         self.pump();
         self.pump_seeds();
         Ok(())
@@ -1114,19 +1294,24 @@ impl Engine {
     /// Starts waiting downloads as long as there are free slots.
     fn pump(&self) {
         let mut i = self.lock();
+        let current = self.current(&i);
+        let hold = current.focus.hold_low && (i.settings.focus.active || self.focus_auto.load(Relaxed));
         loop {
             // Jobs at a provider cost nothing here and take no slot.
             let mut busy: HashMap<&str, usize> = HashMap::new();
             for x in i.items.iter().filter(|x| x.kind != Kind::Remote && i.running.contains_key(&x.id)) {
                 *busy.entry(&x.queue).or_default() += 1;
             }
-            let free = busy.values().sum::<usize>() < i.settings.max_active;
+            let free = busy.values().sum::<usize>() < current.max_active.min(i.settings.max_active);
             let allowed = |x: &Item| {
                 let queue = || i.queues.iter().find(|q| q.id == x.queue && q.running);
                 if x.kind == Kind::Remote {
                     return i.settings.max_active > 0 && (x.forced || queue().is_some());
                 }
-                free && (x.forced || queue().is_some_and(|q| busy.get(q.id.as_str()).copied().unwrap_or(0) < q.max_active))
+                let held = hold && x.priority == Priority::Low && !x.forced;
+                !held
+                    && free
+                    && (x.forced || queue().is_some_and(|q| busy.get(q.id.as_str()).copied().unwrap_or(0) < q.max_active))
             };
             let waiting = |x: &&Item| x.status == Status::Queued && !i.running.contains_key(&x.id);
             let next = i
@@ -1134,13 +1319,15 @@ impl Engine {
                 .iter()
                 .enumerate()
                 .filter(|(_, x)| waiting(x) && allowed(x))
-                .max_by_key(|(n, x)| (x.forced, std::cmp::Reverse(*n)));
+                .max_by_key(|(n, x)| (x.forced, x.priority.weight(), std::cmp::Reverse(*n)));
             let Some(id) = next.map(|(_, x)| x.id) else { return };
             self.launch(&mut i, id);
         }
     }
 
     fn launch(&self, i: &mut Inner, id: Id) {
+        let focused = i.settings.focus.active || self.focus_auto.load(Relaxed);
+        let current = self.current(i);
         let settings = Arc::new(i.settings.clone());
         let client = i.client.clone();
         let Some(item) = i.item(id) else { return };
@@ -1171,9 +1358,28 @@ impl Engine {
             0 => rule.map_or(0, |c| c.speed_limit),
             own => own,
         };
-        let connections = snapshot.connections.or(rule.and_then(|c| c.connections)).unwrap_or(settings.connections);
+        let host = url::Url::parse(&snapshot.url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
+        let site = settings.host_rules.iter().find(|r| r.covers(&host));
+        // Numbers the user has chosen are taken as they are.
+        let chosen = snapshot.connections.or(site.and_then(|r| r.connections)).or(rule.and_then(|c| c.connections));
+        let auto = chosen.is_none() && settings.auto_connections;
+        let connections = chosen.unwrap_or(if auto { current.max_connections } else { current.connections });
+        let learns = settings.learn_hosts && !snapshot.incognito && route != Route::Tor;
+        let known = self.learned.get(&host).filter(|_| learns && auto).map(|p| p.connections).filter(|&n| n > 0);
         let live = Arc::new(Live::new(limit));
-        live.share.store(settings.effective_limit() / (i.running.len() as u64 + 1), Relaxed);
+        live.share.store(current.effective_limit() / (i.running.len() as u64 + 1), Relaxed);
+        if focused {
+            live.cap.store(current.max_connections.max(1), Relaxed);
+        }
+        {
+            let mut shared = live.extra.lock().unwrap();
+            if let Some(q) = i.queues.iter().find(|q| q.id == snapshot.queue && q.speed_limit > 0) {
+                shared.push(self.shared_limit(format!("q:{}", q.id), q.speed_limit));
+            }
+            if let Some(r) = site.filter(|r| r.speed_limit > 0) {
+                shared.push(self.shared_limit(format!("h:{}", r.host), r.speed_limit));
+            }
+        }
         let cancel = CancellationToken::new();
         i.running.insert(
             id,
@@ -1196,6 +1402,8 @@ impl Engine {
             live,
             cancel,
             connections: connections.clamp(1, MAX_CONNECTIONS),
+            auto,
+            known,
             retries: settings.retries,
             on_meta: Box::new(move |m| meta_engine.upgrade().ok_or(Error::Cancelled)?.apply_meta(id, route, m)),
             settings,
@@ -1347,7 +1555,17 @@ impl Engine {
             item.forced = false;
         }
         let (status, queue) = (item.status, item.queue.clone());
+        item.unpack &= status == Status::Queued || status == Status::Paused;
         self.emit_item(item);
+        let route = settings.route_for(item);
+        if settings.keep_history {
+            if let Some(record) = Record::of(item, route, now_ms()) {
+                self.history.add(record);
+            }
+        }
+        if let Some(r) = &running {
+            self.learn_host(&settings, item, route, &r.live);
+        }
         // A cloud job has been replaced by its files. Private downloads leave
         // no trace either.
         let replaced = item.kind == Kind::Remote && !item.keep;
@@ -1366,6 +1584,26 @@ impl Engine {
                 self.emit(Event::QueueDone { queue, action });
             }
         }
+    }
+
+    /// Remembers how the server behaved, for the next download from it.
+    fn learn_host(&self, settings: &Settings, item: &Item, route: Route, live: &Live) {
+        let over = matches!(item.status, Status::Completed | Status::Failed);
+        let private = item.incognito || route == Route::Tor || item.origin.is_some();
+        if !settings.learn_hosts || !over || private || item.kind != Kind::Http {
+            return;
+        }
+        let Some(host) = url::Url::parse(&item.url).ok().and_then(|u| u.host_str().map(str::to_owned)) else { return };
+        let useful = live.useful.load(Relaxed);
+        let seen = Observation {
+            ranges: item.resumable == Some(true),
+            connections: useful,
+            rate: item.stats.average(),
+            latency_ms: live.latency.load(Relaxed),
+            throttles: useful > 0 && item.stats.most_connections > useful,
+            failed: item.status == Status::Failed,
+        };
+        self.learned.record(&host, seen, now_ms());
     }
 
     fn check_schedules(&self) {
@@ -1389,6 +1627,7 @@ impl Engine {
 
     async fn tick_loop(engine: Weak<Self>) {
         let (mut last_check, mut last_save, mut last_clean) = (Instant::now(), Instant::now(), None::<Instant>);
+        let mut last_focus = Instant::now();
         loop {
             let Some(e) = engine.upgrade() else { return };
             let idle = e.lock().running.is_empty();
@@ -1407,6 +1646,11 @@ impl Engine {
             if last_check.elapsed() >= Duration::from_secs(1) {
                 e.check_schedules();
                 last_check = Instant::now();
+            }
+            // Only worth asking while there is something to hold back.
+            if last_focus.elapsed() >= Duration::from_secs(5) && (!idle || e.focus_auto.load(Relaxed)) {
+                e.check_focus();
+                last_focus = Instant::now();
             }
             if last_save.elapsed() >= Duration::from_secs(2) {
                 let _ = e.save(false).await;
@@ -1428,6 +1672,7 @@ impl Engine {
             return;
         }
         let limit = now_ms() - i64::from(days) * 86_400_000;
+        self.history.retain(|r| r.at >= limit);
         i.forget(|x| x.completed_at.is_some_and(|t| t < limit)).into_iter().for_each(|id| self.emit(Event::Removed(id)));
     }
 
@@ -1438,15 +1683,31 @@ impl Engine {
             return;
         }
         let mut out = Vec::with_capacity(i.running.len());
-        // Transfers that limit themselves get an equal share of the limit.
-        let local = i.items.iter().filter(|x| x.kind != Kind::Remote && i.running.contains_key(&x.id)).count().max(1) as u64;
-        let share = match i.settings.effective_limit() {
-            0 => 0,
-            limit => (limit / local).max(1),
-        };
+        // Every download gets its part of the limit. What one does not use
+        // goes to the others.
+        let limit = self.current(i).effective_limit();
+        let ids: Vec<Id> = i.running.keys().copied().collect();
+        let mut wants = Vec::with_capacity(ids.len());
+        let mut counted = Vec::with_capacity(ids.len());
+        for id in ids {
+            let Some(item) = i.items.iter().find(|x| x.id == id && x.kind != Kind::Remote) else { continue };
+            let r = &i.running[&id];
+            let given = r.live.share.load(Relaxed) as f64;
+            // Clearly below its share for a while: give it just a bit more
+            // than it uses, so that it can still grow.
+            let slow = item.stats.active_ms >= 3000 && r.speed < given * 0.7;
+            wants.push((item.priority.weight(), slow.then(|| (r.speed * 1.25) as u64 + 64 * 1024)));
+            counted.push(id);
+        }
+        let shares = if limit == 0 { vec![0; wants.len()] } else { fair_shares(limit, &wants) };
+        for (id, share) in counted.iter().zip(shares) {
+            if let Some(r) = i.running.get(id) {
+                r.live.share.store(share, Relaxed);
+                r.live.fair.set_rate(if counted.len() > 1 { share } else { 0 });
+            }
+        }
         for (id, r) in &mut i.running {
             let Some(item) = i.items.iter_mut().find(|x| x.id == *id) else { continue };
-            r.live.share.store(share, Relaxed);
             store_progress(item, &r.live);
             let (now, bytes, sent) = (Instant::now(), r.live.received.load(Relaxed), r.live.uploaded.load(Relaxed));
             let secs = now.duration_since(r.last.0).as_secs_f64().max(0.001);
@@ -1530,6 +1791,7 @@ impl Engine {
             i.settings.max_active = limit;
             if i.settings.privacy.clear_on_exit {
                 i.forget(|_| true);
+                self.history.clear();
             }
         }
         let seeds: Vec<Id> = self.seeds.lock().unwrap().keys().copied().collect();
@@ -1622,6 +1884,19 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
+/// Short, unique and without control characters.
+fn clean_tags(tags: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for tag in tags {
+        let tag: String =
+            tag.chars().filter(|c| !c.is_control() && *c != ',').collect::<String>().trim().chars().take(30).collect();
+        if !tag.is_empty() && !out.iter().any(|t| t.eq_ignore_ascii_case(&tag)) && out.len() < 12 {
+            out.push(tag);
+        }
+    }
+    out
+}
+
 /// Moves `user:password@` out of the address into protected storage.
 fn take_userinfo(url: &mut url::Url, secrets: &mut Secrets) {
     let decode = |s: &str| percent_encoding::percent_decode_str(s).decode_utf8_lossy().into_owned();
@@ -1657,6 +1932,9 @@ fn make_item(new: NewDownload, id: Id, settings: &Settings) -> Result<(Item, Opt
         airlock: new.airlock,
         upload: new.upload.filter(|u| !u.is_empty()),
         incognito: new.incognito,
+        tags: clean_tags(&new.tags),
+        priority: new.priority,
+        cached_only: new.cached_only,
         seed_rule: new.seed,
         info: Info { site: logos::host_of(&new.site).unwrap_or_default(), ..Info::default() },
         added_at: now_ms(),
@@ -1723,19 +2001,23 @@ fn make_item(new: NewDownload, id: Id, settings: &Settings) -> Result<(Item, Opt
         return Err(Error::Consent);
     }
     if let Some(id) = &item.account {
-        let account = settings.accounts.iter().find(|a| a.id == *id).ok_or(Error::NotFound)?;
-        let provider = providers::provider(&account.provider)?;
-        let fits = match item.kind {
-            Kind::Torrent => provider.torrents,
-            Kind::Usenet => provider.usenet,
-            _ if item.keep => provider.web,
-            _ => provider.links || provider.web,
-        };
-        if !fits || (item.airlock && !provider.airlock) || (item.keep && !provider.library && !provider.web) {
+        let (kind, keep, airlock) = (item.kind, item.keep, item.airlock);
+        let choice: Vec<_> = settings
+            .accounts
+            .iter()
+            .filter(|a| *id == providers::AUTO_ACCOUNT || a.id == *id)
+            .map(|a| providers::provider(&a.provider))
+            .collect::<Result<_>>()?;
+        if choice.is_empty() {
+            return Err(Error::NotFound);
+        }
+        if !choice.iter().any(|p| p.takes(kind, keep, airlock)) {
             return Err(Error::Invalid("this provider does not support that"));
         }
         // Without `keep`, services that open links directly save the detour.
-        if item.kind.is_p2p() || item.keep || !provider.links {
+        // With cached-only nothing may be handed over unasked.
+        let links = *id != providers::AUTO_ACCOUNT && choice.iter().all(|p| p.links);
+        if kind.is_p2p() || keep || !links {
             item.kind = Kind::Remote;
         }
     }

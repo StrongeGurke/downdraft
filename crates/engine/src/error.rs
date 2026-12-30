@@ -42,6 +42,12 @@ pub enum Error {
     Consent,
     #[error("only encrypted connections are allowed")]
     Insecure,
+    #[error("the service does not have it in its cache, so nothing was started")]
+    Uncached,
+    #[error("the service cannot say whether it has it in its cache, so nothing was started")]
+    CacheUnknown,
+    #[error("the archive was not unpacked: {0}")]
+    Archive(&'static str),
 }
 
 impl Error {
@@ -68,6 +74,9 @@ impl Error {
             Error::Provider(_) => "provider",
             Error::Consent => "consent",
             Error::Insecure => "insecure",
+            Error::Uncached => "uncached",
+            Error::CacheUnknown => "cacheUnknown",
+            Error::Archive(_) => "archive",
         }
     }
 

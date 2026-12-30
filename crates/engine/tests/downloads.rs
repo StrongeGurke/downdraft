@@ -374,3 +374,65 @@ async fn threats_are_not_kept() {
     assert_eq!(bad.error.as_ref().unwrap().code, "threat");
     assert!(!bad.path().exists());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn grows_the_connections_while_it_pays_off() {
+    let (s, _d, e) = setup().await;
+    let data = sample(40 * MB);
+    let mut page = Page::new(data.clone());
+    // Every connection is slow on its own, so more of them help.
+    page.delay = Duration::from_millis(80);
+    let id = e.add(vec![url(&s.put("/x.bin", page))], true).unwrap()[0];
+    let item = wait(&e, id, "end", |i| matches!(i.status, Status::Completed | Status::Failed)).await;
+    assert_file(&item, &data);
+    let peak = s.peak.load(SeqCst);
+    assert!(peak > 8 && peak <= 16, "peak {peak}");
+    assert_eq!(e.host_profiles().len(), 1);
+    e.clear_host_profiles();
+    assert!(e.host_profiles().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn keeps_a_history_that_outlives_the_list() {
+    let (s, _d, e) = setup().await;
+    let link = s.put("/a.bin?access_token=topsecret", Page::new(sample(MB)));
+    let new = NewDownload { url: link, tags: vec!["Linux".into(), "linux".into(), "  ".into()], ..Default::default() };
+    let id = e.add(vec![new.clone()], true).unwrap()[0];
+    assert_eq!(finished(&e, id).await.tags, ["Linux"]);
+    let records = e.history();
+    assert_eq!((records.len(), records[0].ok, records[0].size), (1, true, MB as u64));
+    assert!(!records[0].url.contains("topsecret"), "{}", records[0].url);
+    let file = e.item(id).unwrap().path();
+    e.remove(&[id], false).await.unwrap();
+    assert!(e.items().is_empty() && e.history().len() == 1 && file.exists());
+    let seen = e.probe(&new).await.unwrap().duplicate.unwrap();
+    assert_eq!((seen.reason, seen.certain()), (Reason::History, false));
+    assert_eq!(e.summary(0).bytes, MB as u64);
+    e.clear_history();
+    assert!(e.history().is_empty() && file.exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn focus_holds_back_and_lets_go_again() {
+    let (s, _d, e) = setup().await;
+    let mut settings = e.settings();
+    settings.focus.speed_limit = 0;
+    e.set_settings(settings).unwrap();
+    e.set_focus(true);
+    let mut page = Page::new(sample(8 * MB));
+    page.delay = Duration::from_millis(30);
+    let link = s.put("/x.bin", page);
+    let low = NewDownload { priority: Priority::Low, ..url(&link) };
+    let ids = e.add(vec![low, url(&link), url(&link)], true).unwrap();
+    wait(&e, ids[1], "start", |i| i.status == Status::Active).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let status: Vec<Status> = e.items().iter().map(|i| i.status).collect();
+    assert_eq!(status, [Status::Queued, Status::Active, Status::Queued]);
+    assert!(s.peak.load(SeqCst) <= 2, "peak {}", s.peak.load(SeqCst));
+    e.set_focus(false);
+    for id in ids {
+        assert_eq!(finished(&e, id).await.status, Status::Completed);
+    }
+    // What the user has chosen was never changed.
+    assert_eq!((e.settings().max_active, e.settings().limit_enabled), (4, false));
+}

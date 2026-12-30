@@ -227,7 +227,7 @@ pub async fn run(ctx: &Ctx, item: &Item) -> Result<PathBuf> {
     c.args(["--progress-template", "postprocess:DP|"]);
     // The page is read anyway, so its details cost no further request.
     c.args(["--print", "before_dl:DI|%(.{uploader,channel,duration,upload_date,description})j", "--no-simulate"]);
-    c.args(["--concurrent-fragments", &ctx.connections.clamp(1, 16).to_string(), "--retries", &ctx.retries.to_string()]);
+    c.args(["--concurrent-fragments", &ctx.fixed_connections().min(16).to_string(), "--retries", &ctx.retries.to_string()]);
     let limit = ctx.live.allowance();
     if limit > 0 {
         c.args(["--limit-rate", &limit.to_string()]);

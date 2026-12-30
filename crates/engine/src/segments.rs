@@ -51,6 +51,14 @@ impl SegmentTable {
         Some(self.slots.len() - 1)
     }
 
+    /// Whether another connection would find something to do.
+    pub fn has_work(&self) -> bool {
+        self.slots.iter().any(|s| {
+            let left = s.seg.remaining();
+            !s.owned && left > 0 || self.splittable && left >= 2 * MIN_SPLIT
+        })
+    }
+
     pub fn release(&mut self, i: usize) {
         self.slots[i].owned = false;
     }

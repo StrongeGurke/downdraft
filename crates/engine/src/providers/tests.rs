@@ -214,7 +214,8 @@ async fn every_provider_goes_from_order_to_link() {
         let (base, log) = serve(table(entries)).await;
         let api = api(id, &base);
         let step = |s: &str, e: Error| -> ! { panic!("{id} {s}: {e}, {:?}", log.lock().unwrap()) };
-        let order = api.submit(Order::Magnet(MAGNET.into()), "", SeedMode::Never).await.unwrap_or_else(|e| step("submit", e));
+        let order =
+            api.submit(Order::Magnet(MAGNET.into()), "", SeedMode::Never, false).await.unwrap_or_else(|e| step("submit", e));
         let r = api.status(&order).await.unwrap_or_else(|e| step("status", e));
         assert!(r.ready && !r.failed && r.files.len() == 1, "{id}: {r:?}");
         assert!((r.progress - 1.0).abs() < 0.001, "{id}: {r:?}");
@@ -268,7 +269,7 @@ async fn host_lists_and_odd_ids() {
     .await;
     assert_eq!(api("premiumize", &base).hosts().await.unwrap(), ["h0.example", "host.example"]);
     // Ids become part of addresses, so they must not change the path.
-    assert!(api("realdebrid", &base).submit(Order::Magnet(MAGNET.into()), "", SeedMode::Never).await.is_err());
+    assert!(api("realdebrid", &base).submit(Order::Magnet(MAGNET.into()), "", SeedMode::Never, false).await.is_err());
     let odd = Remote { files: vec![RemoteFile { path: "../../C:/x/..".into(), ..Default::default() }], ..Default::default() };
     assert!(crate::bundle::inside(std::path::Path::new("r"), &odd.entries()[0].path).is_ok());
 }
@@ -401,4 +402,96 @@ async fn file_hosts_are_opened_through_an_account() {
     assert_eq!(items[0].file_name, "Real Name.bin");
     // Cookies of the original page stay with that page.
     assert!(!log.lock().unwrap().iter().any(|l| l.contains("private")));
+}
+
+#[tokio::test]
+async fn only_documented_cache_checks_are_trusted() {
+    let magnet = || Order::Magnet(MAGNET.into());
+    let cases = [
+        ("torbox", json!({"success": true, "data": {"h": {"name": "x"}}}), CacheState::Cached),
+        ("torbox", json!({"success": true, "data": {}}), CacheState::Missing),
+        ("premiumize", json!({"status": "success", "response": [true]}), CacheState::Cached),
+        ("premiumize", json!({"status": "success", "response": [false]}), CacheState::Missing),
+        ("premiumize", json!({"status": "success"}), CacheState::Unknown),
+        ("offcloud", json!({"cachedItems": [crate::torrent::info_hash(MAGNET).unwrap().to_uppercase()]}), CacheState::Cached),
+        ("offcloud", json!({"cachedItems": []}), CacheState::Missing),
+        ("offcloud", json!({"surprise": true}), CacheState::Unknown),
+        ("realdebrid", json!({}), CacheState::Unknown),
+        ("alldebrid", json!({}), CacheState::Unknown),
+    ];
+    for (id, answer, want) in cases {
+        let (base, log) = serve(Box::new(move |_| Some(answer.clone()))).await;
+        assert_eq!(api(id, &base).availability(&magnet()).await.unwrap(), want, "{id}");
+        // Where there is no such call, nothing is sent at all.
+        assert_eq!(log.lock().unwrap().is_empty(), ["realdebrid", "alldebrid"].contains(&id), "{id}");
+    }
+}
+
+/// An account that answers cache checks with `cached` and takes any order.
+async fn picky(cached: bool) -> (String, Arc<Mutex<Vec<String>>>) {
+    serve(Box::new(move |r| {
+        let data = if r.line.contains("checkcached") {
+            if cached {
+                json!({"h": {"name": "x"}})
+            } else {
+                json!({})
+            }
+        } else if r.line.contains("createtorrent") {
+            assert!(r.body.contains("add_only_if_cached=true"), "{}", r.body);
+            json!({"torrent_id": 7})
+        } else {
+            json!({"id": 7, "name": "Set", "size": 1, "download_present": true, "files": [{"id": 0, "name": "a", "size": 1}]})
+        };
+        Some(json!({"success": true, "detail": "", "data": data}))
+    }))
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cached_only_never_hands_over_what_is_not_cached() {
+    for (cached, per_download, account) in
+        [(false, None, "t"), (false, Some(true), "t"), (false, None, AUTO_ACCOUNT), (true, None, "t"), (true, None, AUTO_ACCOUNT)]
+    {
+        let (base, log) = picky(cached).await;
+        let d = tempfile::tempdir().unwrap();
+        let e = engine(d.path(), &base);
+        let mut s = e.settings();
+        s.cached_only = per_download.is_none();
+        e.set_settings(s).unwrap();
+        let new = NewDownload {
+            url: MAGNET.into(),
+            account: Some(account.into()),
+            cached_only: per_download,
+            keep: true,
+            ..Default::default()
+        };
+        let id = e.add(vec![new], true).unwrap()[0];
+        let items = until(&e, "the end", |i| matches!(i[0].status, Status::Completed | Status::Failed)).await;
+        let submitted = log.lock().unwrap().iter().any(|l| l.contains("createtorrent"));
+        assert_eq!((items[0].id, submitted), (id, cached), "{account} {:?}", items[0].error);
+        if cached {
+            assert_eq!(items[0].status, Status::Completed, "{:?}", items[0].error);
+        } else {
+            assert_eq!(items[0].error.as_ref().unwrap().code, "uncached");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cached_only_refuses_services_that_cannot_say() {
+    let (base, log) = serve(Box::new(|_| Some(json!({})))).await;
+    let d = tempfile::tempdir().unwrap();
+    let e = engine(d.path(), &base);
+    let mut s = e.settings();
+    s.cached_only = true;
+    s.accounts[0].provider = "realdebrid".into();
+    e.set_settings(s).unwrap();
+    for account in ["t", AUTO_ACCOUNT] {
+        let new = NewDownload { url: MAGNET.into(), account: Some(account.into()), ..Default::default() };
+        let id = e.add(vec![new], true).unwrap()[0];
+        let items = until(&e, "the failure", |i| i.iter().any(|x| x.id == id && x.status == Status::Failed)).await;
+        assert_eq!(items.iter().find(|x| x.id == id).unwrap().error.as_ref().unwrap().code, "cacheUnknown");
+    }
+    assert!(log.lock().unwrap().is_empty());
+    assert_eq!(e.availability(MAGNET, None).await.unwrap(), [Availability { account: "t".into(), state: CacheState::Unknown }]);
 }

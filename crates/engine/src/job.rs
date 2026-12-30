@@ -1,4 +1,5 @@
 use crate::{
+    adaptive::Controller,
     archive, bundle, file, hls,
     http::{self, Meta, Range, Spec},
     limiter::Limiter,
@@ -27,6 +28,8 @@ use url::Url;
 
 const WRITE_BUFFER: usize = 256 * 1024;
 const FLUSH_INTERVAL: Duration = Duration::from_millis(400);
+/// How often the number of connections is reconsidered.
+const ADAPT_INTERVAL: Duration = Duration::from_millis(1500);
 
 /// State shared between a running job and the engine.
 pub struct Live {
@@ -34,7 +37,21 @@ pub struct Live {
     /// Bytes that came in over the network, for speed measurement.
     pub received: AtomicU64,
     pub connections: AtomicU32,
+    /// How many connections there should be.
+    pub target: AtomicU32,
+    /// Upper bound while the focus mode is on, 0 is none.
+    pub cap: AtomicU32,
+    /// The server has turned a connection away.
+    pub refused: AtomicBool,
+    /// Connections that were worth it, for the next download from there.
+    pub useful: AtomicU32,
+    /// Milliseconds until the server answered.
+    pub latency: AtomicU32,
     pub limiter: Limiter,
+    /// Part of the global limit, so that no download starves the others.
+    pub fair: Limiter,
+    /// Limits shared with others, of the queue or the site.
+    pub extra: Mutex<Vec<Arc<Limiter>>>,
     /// HLS only: bytes on disk, finished media segments, estimated size.
     pub written: AtomicU64,
     pub hls_done: AtomicUsize,
@@ -61,7 +78,14 @@ impl Live {
             table: Mutex::default(),
             received: AtomicU64::new(0),
             connections: AtomicU32::new(0),
+            target: AtomicU32::new(0),
+            cap: AtomicU32::new(0),
+            refused: AtomicBool::new(false),
+            useful: AtomicU32::new(0),
+            latency: AtomicU32::new(0),
             limiter: Limiter::new(limit),
+            fair: Limiter::new(0),
+            extra: Mutex::default(),
             written: AtomicU64::new(0),
             hls_done: AtomicUsize::new(0),
             estimate: AtomicU64::new(0),
@@ -93,7 +117,37 @@ impl Live {
 
     /// The tighter of the own and the global limit, 0 is unlimited.
     pub fn allowance(&self) -> u64 {
-        [self.limiter.rate(), self.share.load(Relaxed)].into_iter().filter(|&r| r > 0).min().unwrap_or(0)
+        let extra = self.extra.lock().unwrap();
+        let shared = extra.iter().map(|l| l.rate());
+        [self.limiter.rate(), self.share.load(Relaxed)].into_iter().chain(shared).filter(|&r| r > 0).min().unwrap_or(0)
+    }
+
+    /// Waits until `n` bytes fit every limit that applies.
+    async fn acquire(&self, global: &Limiter, n: usize) {
+        self.received.fetch_add(n as u64, Relaxed);
+        global.acquire(n).await;
+        let extra = self.extra.lock().unwrap().clone();
+        for limiter in extra {
+            limiter.acquire(n).await;
+        }
+        self.limiter.acquire(n).await;
+        self.fair.acquire(n).await;
+    }
+
+    /// Connections that may be open right now.
+    fn wanted(&self) -> u32 {
+        let (target, cap) = (self.target.load(Relaxed).max(1), self.cap.load(Relaxed));
+        if cap == 0 {
+            target
+        } else {
+            target.min(cap)
+        }
+    }
+
+    /// Gives up a connection if there are more than there should be.
+    fn retire(&self) -> bool {
+        let wanted = self.wanted();
+        self.connections.try_update(Relaxed, Relaxed, |n| (n > wanted).then(|| n - 1)).is_ok()
     }
 }
 
@@ -108,7 +162,11 @@ pub struct Ctx {
     pub global: Arc<Limiter>,
     pub live: Arc<Live>,
     pub cancel: CancellationToken,
+    /// The number to use, or the most to use if it is chosen automatically.
     pub connections: u32,
+    pub auto: bool,
+    /// What worked for this server before.
+    pub known: Option<u32>,
     pub retries: u32,
     pub on_meta: OnMeta,
     pub settings: Arc<Settings>,
@@ -132,9 +190,7 @@ pub struct Light {
 
 impl Light {
     pub async fn throttle(&self, n: usize) {
-        self.live.received.fetch_add(n as u64, Relaxed);
-        self.global.acquire(n).await;
-        self.live.limiter.acquire(n).await;
+        self.live.acquire(&self.global, n).await;
     }
 }
 
@@ -201,12 +257,16 @@ impl Ctx {
     }
 
     pub async fn throttle(&self, n: usize) -> Result<()> {
-        self.live.received.fetch_add(n as u64, Relaxed);
-        self.cancellable(async {
-            self.global.acquire(n).await;
-            self.live.limiter.acquire(n).await;
-        })
-        .await
+        self.cancellable(self.live.acquire(&self.global, n)).await
+    }
+
+    /// For transfers that do not adapt: the fixed number, or a sensible one.
+    pub fn fixed_connections(&self) -> u32 {
+        let n = if self.auto { self.connections.min(self.known.unwrap_or(8)) } else { self.connections };
+        match self.live.cap.load(Relaxed) {
+            0 => n.max(1),
+            cap => n.clamp(1, cap),
+        }
     }
 }
 
@@ -225,6 +285,12 @@ pub struct Outcome {
 
 /// Runs a download to completion, including everything that follows it.
 pub async fn run(mut ctx: Ctx, item: Item) -> Result<Outcome> {
+    if item.completed_at.is_some() && item.unpack {
+        let mut out = Outcome { scan: item.scan, report: item.report.clone(), ..Outcome::default() };
+        let category = category(&ctx.settings, &item, &item.path());
+        out.path = Some(unpack(&ctx, &item, &category, item.path(), &mut out).await);
+        return Ok(out);
+    }
     if item.completed_at.is_some() {
         // Only the copy to a cloud storage is missing.
         let mut out = Outcome { scan: item.scan, report: item.report.clone(), ..Outcome::default() };
@@ -302,22 +368,63 @@ async fn finish(ctx: &Ctx, item: &Item, part: PathBuf) -> Result<Outcome> {
             out.report = second_opinion(ctx, &part).await?;
         }
     }
-    let path = if part.is_dir() { bundle::finalize(&part)? } else { finalize(&part)? };
+    let mut path = if part.is_dir() { bundle::finalize(&part)? } else { finalize(&part)? };
     let rule = ctx.settings.category(&category);
     if rule.is_some_and(|c| c.after == AfterAction::Extract) && archive::is_first_volume(&path) {
-        ctx.live.set_stage(Stage::Extracting);
-        // The archive itself is fine, so trouble here is no failed download.
-        if let (Some(tool), Some(dir)) = (archive::find(&ctx.components), path.parent()) {
-            let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-            let into = dir.join(file::unique_name(dir, &stem, |_| false));
-            let password = Some(item.secrets.password.as_str()).filter(|p| !p.is_empty());
-            let _ = ctx.cancellable(archive::extract(&tool, &path, &into, password, &ctx.live)).await;
-        }
+        path = unpack(ctx, &item, &category, path, &mut out).await;
     }
     let target = item.upload.as_deref().or(rule.and_then(|c| c.upload.as_deref()));
-    send(ctx, target, &path, &mut out).await;
+    // Nothing is passed on that a scanner has just objected to.
+    if out.scan != Some(ScanState::Threat) {
+        send(ctx, target, &path, &mut out).await;
+    }
     out.path = Some(path);
     Ok(out)
+}
+
+/// Unpacks an archive next to it, scans what came out and, if the type says
+/// so, moves the archive to the recycle bin. Trouble here does not undo the
+/// download. Returns what stands for the download afterwards: the archive, or
+/// its contents if it is gone.
+async fn unpack(ctx: &Ctx, item: &Item, category: &str, path: PathBuf, out: &mut Outcome) -> PathBuf {
+    ctx.live.set_stage(Stage::Extracting);
+    let (Some(tool), Some(dir)) = (archive::find(&ctx.components), path.parent()) else {
+        out.problem = Some(Error::Missing("7zip"));
+        return path;
+    };
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let into = dir.join(file::unique_name(dir, &stem, |_| false));
+    let password = Some(item.secrets.password.as_str()).filter(|p| !p.is_empty());
+    let limits = &ctx.settings.extract_limits;
+    let done = ctx.cancellable(archive::extract(&tool, &path, &into, password, limits, &ctx.live)).await;
+    if let Err(e) = done.and_then(|r| r) {
+        // Half an archive is no use and only takes space.
+        let _ = std::fs::remove_dir_all(&into);
+        out.problem = Some(e);
+        return path;
+    }
+    // What was inside could not be looked at before.
+    if ctx.settings.scan != crate::ScanMode::Off {
+        ctx.live.set_stage(Stage::Scanning);
+        match ctx.cancellable(scan::scan(&into)).await {
+            Ok(ScanState::Threat) => {
+                out.scan = Some(ScanState::Threat);
+                out.problem = Some(Error::Threat);
+                return path;
+            }
+            Ok(_) => {}
+            Err(e) => {
+                out.problem = Some(e);
+                return path;
+            }
+        }
+    }
+    // Only single files: the other volumes of a split archive stay.
+    let remove = ctx.settings.category(category).is_some_and(|c| c.remove_archive) && !archive::is_split(&path);
+    if remove && trash::delete(&path).is_ok() {
+        return into;
+    }
+    path
 }
 
 /// Asks VirusTotal, for bundles about the files that could do harm. Without an
@@ -401,6 +508,7 @@ async fn run_http(ctx: &Arc<Ctx>, item: &Item) -> Result<PathBuf> {
         None
     };
 
+    let asked = Instant::now();
     let (index, resp, total, resumable, part) = if resume {
         let Some(i) = first else { return Ok(item.part_path()) };
         let seg = ctx.live.table.lock().unwrap().get(i);
@@ -431,37 +539,80 @@ async fn run_http(ctx: &Arc<Ctx>, item: &Item) -> Result<PathBuf> {
         (i, resp, meta.total, meta.resumable, part)
     };
 
+    ctx.live.latency.store(asked.elapsed().as_millis().clamp(1, u32::MAX.into()) as u32, Relaxed);
     let file = Arc::new(file::open_part(&part, total, !resume)?);
-    let workers = if resumable { ctx.connections.max(1) } else { 1 };
     if resumable && total.is_some() {
         let origin = Upstream { client: ctx.client.clone(), spec: ctx.spec.clone(), url: resp.url().clone() };
         *ctx.live.origin.lock().unwrap() = Some(Arc::new(origin));
     }
     let shared = Arc::new(Shared { url: resp.url().clone(), ctx: ctx.clone(), file, total, resumable });
-    shared.ctx.live.connections.store(workers, Relaxed);
+    let live = &ctx.live;
+    // Only the rest counts when a download is resumed.
+    let left = total.map(|t| t.saturating_sub(live.table.lock().unwrap().downloaded()));
+    let mut controller = (ctx.auto && resumable && left.is_some()).then(|| Controller::new(left, ctx.connections, ctx.known));
+    let target = match &controller {
+        Some(c) => c.target(),
+        None if resumable => ctx.connections.max(1),
+        None => 1,
+    };
+    live.target.store(target, Relaxed);
 
     let mut set = JoinSet::new();
+    live.connections.store(1, Relaxed);
     set.spawn(worker(shared.clone(), Some((index, resp))));
-    for _ in 1..workers {
-        set.spawn(worker(shared.clone(), None));
-    }
+    fill(&shared, &mut set);
+    let mut interval = tokio::time::interval(ADAPT_INTERVAL);
+    interval.tick().await;
+    let mut measured = (Instant::now(), live.received.load(Relaxed));
     let mut last_error = None;
-    while let Some(done) = set.join_next().await {
-        match done.map_err(std::io::Error::other)? {
-            Ok(()) => {}
-            // Disk problems affect everyone, stop right away.
-            Err(e @ (Error::Io(_) | Error::DiskFull)) => {
-                set.shutdown().await;
-                return Err(e);
+    loop {
+        tokio::select! {
+            done = set.join_next() => {
+                let Some(done) = done else { break };
+                match done.map_err(std::io::Error::other)? {
+                    Ok(()) => {}
+                    // Disk problems affect everyone, stop right away.
+                    Err(e @ (Error::Io(_) | Error::DiskFull)) => {
+                        set.shutdown().await;
+                        return Err(e);
+                    }
+                    Err(e) => last_error = Some(e),
+                }
             }
-            Err(e) => last_error = Some(e),
+            _ = interval.tick(), if !shared.ctx.cancel.is_cancelled() => {
+                let (now, bytes) = (Instant::now(), live.received.load(Relaxed));
+                let rate = bytes.saturating_sub(measured.1) as f64 / now.duration_since(measured.0).as_secs_f64().max(0.001);
+                measured = (now, bytes);
+                if let Some(c) = &mut controller {
+                    if live.refused.swap(false, Relaxed) {
+                        c.throttled(live.connections.load(Relaxed));
+                    }
+                    let allowance = live.allowance();
+                    let limited = (allowance > 0 && rate >= allowance as f64 * 0.8) || live.cap.load(Relaxed) > 0;
+                    live.target.store(c.observe(rate, limited), Relaxed);
+                }
+                if resumable {
+                    fill(&shared, &mut set);
+                }
+            }
         }
     }
-    shared.ctx.live.connections.store(0, Relaxed);
-    if shared.ctx.live.table.lock().unwrap().is_done() {
+    live.useful.store(controller.as_ref().map_or(live.target.load(Relaxed), Controller::target), Relaxed);
+    live.connections.store(0, Relaxed);
+    if live.table.lock().unwrap().is_done() {
         return Ok(part);
     }
     Err(if shared.ctx.cancel.is_cancelled() { Error::Cancelled } else { last_error.unwrap_or(Error::Incomplete) })
+}
+
+/// Opens connections until there are as many as wanted or no work is left.
+fn fill(shared: &Arc<Shared>, set: &mut JoinSet<Result<()>>) {
+    let live = &shared.ctx.live;
+    // An empty set means the download is over, one way or the other.
+    while !set.is_empty() && live.connections.load(Relaxed) < live.wanted() && live.table.lock().unwrap().has_work() {
+        live.connections.fetch_add(1, Relaxed);
+        set.spawn(worker(shared.clone(), None));
+    }
 }
 
 /// One connection: keeps claiming work until there is none left.
@@ -483,13 +634,26 @@ async fn worker(s: Arc<Shared>, mut first: Option<(usize, Response)>) -> Result<
         let mut attempt = 0;
         loop {
             let before = live.table.lock().unwrap().get(i).pos;
-            let Err(e) = transfer(&s, i, resp.take()).await else { break };
+            let e = match transfer(&s, i, resp.take()).await {
+                Ok(false) => break,
+                // There are more connections than wanted and this one is out.
+                Ok(true) => {
+                    live.table.lock().unwrap().release(i);
+                    return Ok(());
+                }
+                Err(e) => e,
+            };
             let seg = live.table.lock().unwrap().get(i);
             attempt = if seg.pos > before { 1 } else { attempt + 1 };
             let give_up = !e.is_transient() || !s.resumable || attempt > s.ctx.retries;
-            if matches!(e, Error::Cancelled) || give_up || (e.is_throttle() && leave()) {
+            let refused = e.is_throttle() && leave();
+            if refused {
+                live.refused.store(true, Relaxed);
+                live.target.store(live.connections.load(Relaxed), Relaxed);
+            }
+            if matches!(e, Error::Cancelled) || give_up || refused {
                 live.table.lock().unwrap().release(i);
-                if give_up {
+                if give_up && !refused {
                     leave();
                 }
                 return Err(e);
@@ -503,11 +667,13 @@ async fn worker(s: Arc<Shared>, mut first: Option<(usize, Response)>) -> Result<
     }
 }
 
-async fn transfer(s: &Shared, i: usize, resp: Option<Response>) -> Result<()> {
+/// Loads one segment. `true` means the connection has been given up in the
+/// middle of it.
+async fn transfer(s: &Shared, i: usize, resp: Option<Response>) -> Result<bool> {
     let (ctx, table) = (&s.ctx, &s.ctx.live.table);
     let seg = table.lock().unwrap().get(i);
     if seg.remaining() == 0 {
-        return Ok(());
+        return Ok(false);
     }
     let mut resp = match resp {
         Some(r) => r,
@@ -547,7 +713,7 @@ async fn transfer(s: &Shared, i: usize, resp: Option<Response>) -> Result<()> {
             if s.total.is_none() {
                 t.close(i);
             }
-            return if t.get(i).remaining() == 0 { Ok(()) } else { Err(Error::Incomplete) };
+            return if t.get(i).remaining() == 0 { Ok(false) } else { Err(Error::Incomplete) };
         };
         let n = chunk.len();
         buf.extend_from_slice(&chunk);
@@ -555,7 +721,8 @@ async fn transfer(s: &Shared, i: usize, resp: Option<Response>) -> Result<()> {
         if buf.len() as u64 >= left {
             buf.truncate(left as usize);
             ctx.live.received.fetch_add(n as u64, Relaxed);
-            return flush(s, i, &mut buf).await;
+            flush(s, i, &mut buf).await?;
+            return Ok(false);
         }
         if buf.len() >= WRITE_BUFFER || flushed.elapsed() >= FLUSH_INTERVAL {
             flush(s, i, &mut buf).await?;
@@ -564,6 +731,10 @@ async fn transfer(s: &Shared, i: usize, resp: Option<Response>) -> Result<()> {
         if let Err(e) = ctx.throttle(n).await {
             flush(s, i, &mut buf).await?;
             return Err(e);
+        }
+        if s.resumable && ctx.live.retire() {
+            flush(s, i, &mut buf).await?;
+            return Ok(true);
         }
     }
 }

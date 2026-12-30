@@ -7,7 +7,7 @@ use crate::{
     http,
     model::*,
     net,
-    providers::{self, AccountInfo, Api, Feed, Remote, RemoteFile, SignIn},
+    providers::{self, AccountInfo, Api, Availability, CacheState, Feed, Order, Remote, RemoteFile, SignIn},
     reputation::Checker,
     scan, search,
     storage::{self, Tools},
@@ -347,6 +347,70 @@ impl Engine {
             None => torrent::info_hash(url)?,
         };
         self.provider_api(account).await?.cached(&hash).await
+    }
+
+    /// Asks every account that could take a download whether it has it, in the
+    /// user's order and without handing anything over.
+    pub async fn availability(&self, url: &str, source: Option<&str>) -> Result<Vec<Availability>> {
+        let (order, kind) = match source {
+            Some(s) => {
+                let bytes = STANDARD.decode(s).map_err(|_| Error::Invalid("this is not a valid torrent or NZB file"))?;
+                let kind = torrent::inspect(&bytes).ok_or(Error::Invalid("this is not a valid torrent or NZB file"))?;
+                let item = if kind == SourceKind::Torrent { Kind::Torrent } else { Kind::Usenet };
+                (Order::File(kind, String::new(), bytes), item)
+            }
+            None if url.starts_with("magnet:") => (Order::Magnet(url.into()), Kind::Torrent),
+            None => (Order::Link(http::parse_url(url)?.into()), Kind::Http),
+        };
+        // Which sources may go to a provider depends on the same consent.
+        if kind.is_p2p() && !self.settings().consented() {
+            return Err(Error::Consent);
+        }
+        let mut out = Vec::new();
+        for account in self.settings().accounts {
+            let provider = providers::provider(&account.provider)?;
+            if !provider.takes(kind, false, false) {
+                continue;
+            }
+            let ask = async { self.provider_api(&account.id).await?.availability(&order).await };
+            let state = if provider.cache { ask.await.unwrap_or_default() } else { CacheState::Unknown };
+            out.push(Availability { account: account.id.clone(), state });
+        }
+        Ok(out)
+    }
+
+    /// The first account in the user's order that has the order cached, or
+    /// simply the first one if that is not required.
+    pub(crate) async fn pick_account(
+        &self,
+        order: &Order,
+        kind: Kind,
+        keep: bool,
+        airlock: bool,
+        cached_only: bool,
+    ) -> Result<String> {
+        let accounts = self.settings().accounts;
+        let fitting: Vec<_> = accounts
+            .iter()
+            .filter_map(|a| Some((a, providers::provider(&a.provider).ok()?)))
+            .filter(|(_, p)| p.takes(kind, keep, airlock))
+            .collect();
+        let mut missing = false;
+        for (account, _) in fitting.iter().filter(|(_, p)| p.cache) {
+            // One service that does not answer must not stop the others.
+            let Ok(api) = self.provider_api(&account.id).await else { continue };
+            match api.availability(order).await {
+                Ok(CacheState::Cached) => return Ok(account.id.clone()),
+                Ok(CacheState::Missing) => missing = true,
+                _ => {}
+            }
+        }
+        match fitting.first() {
+            Some((account, _)) if !cached_only => Ok(account.id.clone()),
+            Some(_) if missing => Err(Error::Uncached),
+            Some(_) => Err(Error::CacheUnknown),
+            None => Err(Error::Invalid("no account can take this")),
+        }
     }
 
     pub async fn feeds(&self, account: &str) -> Result<Vec<Feed>> {

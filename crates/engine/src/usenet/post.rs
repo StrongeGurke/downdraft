@@ -87,7 +87,7 @@ pub async fn extract(ctx: &Ctx, root: &Path, password: Option<&str>) -> Result<(
     }
     let Some(tool) = archive::find(&ctx.components) else { return Err(Error::Missing("7zip")) };
     for path in &first {
-        archive::extract(&tool, path, root, password, &ctx.live).await?;
+        archive::extract(&tool, path, root, password, &ctx.settings.extract_limits, &ctx.live).await?;
     }
     if ctx.settings.usenet.cleanup {
         for path in all.iter().filter(|p| archive::is_volume(p)) {

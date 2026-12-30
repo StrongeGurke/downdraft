@@ -241,13 +241,14 @@ pub async fn run(ctx: &Ctx, item: &Item, opened: Option<(Response, PathBuf)>) ->
     let live = &ctx.live;
     live.written.store(offset, Relaxed);
     live.hls_done.store(skip, Relaxed);
-    live.connections.store(ctx.connections.max(1), Relaxed);
+    let connections = ctx.fixed_connections();
+    live.connections.store(connections, Relaxed);
 
     let keys = Keys::default();
     let (keys, count) = (&keys, parts.len());
     let mut fetched = stream::iter(parts.into_iter().skip(skip))
         .map(|p| async move { fetch_part(ctx, keys, &p).await })
-        .buffered(ctx.connections.max(1) as usize);
+        .buffered(connections as usize);
     let mut done = skip;
     while let Some(data) = fetched.next().await {
         let data = data?;

@@ -3,21 +3,26 @@
 //! The engine is UI agnostic: create an [`Engine`], subscribe to its
 //! [`Event`]s and drive it through its methods.
 
+mod adaptive;
 mod archive;
 mod batch;
 mod bundle;
 mod components;
+mod duplicates;
 mod engine;
 mod error;
 mod file;
 mod geo;
+mod history;
 mod hls;
+mod hosts;
 mod http;
 mod job;
 mod limiter;
 mod logos;
 mod model;
 pub mod net;
+mod power;
 mod process;
 mod providers;
 mod reputation;
@@ -37,11 +42,14 @@ mod video;
 
 pub use batch::{expand, extract_urls};
 pub use components::Component;
+pub use duplicates::{Duplicate, Reason};
 pub use engine::{Engine, NewDownload, Probe};
 pub use error::{Error, Result};
+pub use history::{Record, Summary, Total};
+pub use hosts::HostProfile;
 pub use logos::site;
 pub use model::*;
-pub use providers::{AccountInfo, Feed, Provider, Remote, RemoteFile, SignIn, PROVIDERS};
+pub use providers::{AccountInfo, Availability, CacheState, Feed, Provider, Remote, RemoteFile, SignIn, AUTO_ACCOUNT, PROVIDERS};
 pub use search::{Release, Topic};
 pub use services::{ComponentState, RouteCheck, StreamInfo, StreamWish};
 pub use storage::{Service, SERVICES};

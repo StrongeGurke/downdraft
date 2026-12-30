@@ -1,6 +1,6 @@
 //! The individual services, written from their public documentation.
 
-use super::{AccountInfo, Api, Body, Direct, Feed, Order, Playable, Remote, RemoteFile, SignIn};
+use super::{AccountInfo, Api, Body, CacheState, Direct, Feed, Order, Playable, Remote, RemoteFile, SignIn};
 use crate::{
     model::{SeedMode, SourceKind},
     Error, Result, StreamWish,
@@ -143,7 +143,7 @@ impl Api {
     }
 
     /// Hands something over and returns its id there.
-    pub async fn submit(&self, order: Order, password: &str, seed: SeedMode) -> Result<String> {
+    pub async fn submit(&self, order: Order, password: &str, seed: SeedMode, cached_only: bool) -> Result<String> {
         let password = password.to_owned();
         match (self.provider.id, order) {
             ("torbox", order) => {
@@ -166,6 +166,10 @@ impl Api {
                         _ => "1",
                     };
                     fields.push(("seed", seed.into()));
+                    // Holds even if the entry leaves the cache in between.
+                    if cached_only {
+                        fields.push(("add_only_if_cached", "true".into()));
+                    }
                 }
                 let fields = fields.into_iter().filter(|f| !f.1.is_empty()).collect();
                 let body = match file {
@@ -684,11 +688,52 @@ impl Api {
 
     /// Whether the service has a torrent already, so that it is there at once.
     pub async fn cached(&self, hash: &str) -> Result<bool> {
-        if self.provider.id != "torbox" {
-            return unsupported();
+        match self.lookup(Some(hash), None).await? {
+            CacheState::Unknown => unsupported(),
+            state => Ok(state == CacheState::Cached),
         }
-        let v = self.get(format!("{TORBOX}/torrents/checkcached?format=object&hash={}", enc(hash))).await?;
-        Ok(v["data"].as_object().is_some_and(|o| !o.is_empty()))
+    }
+
+    /// Asks about an order without handing it over.
+    pub async fn availability(&self, order: &Order) -> Result<CacheState> {
+        let (hash, link) = match order {
+            Order::Magnet(m) => (crate::torrent::info_hash(m).ok(), Some(m.clone())),
+            Order::File(SourceKind::Torrent, _, data) => {
+                let hash = crate::torrent::Torrent::parse(data)?.hash;
+                (Some(hash.clone()), Some(format!("magnet:?xt=urn:btih:{hash}")))
+            }
+            Order::File(SourceKind::Nzb, ..) => (None, None),
+            Order::Link(l) => (None, Some(l.clone())),
+        };
+        self.lookup(hash.as_deref(), link.as_deref()).await
+    }
+
+    /// Only asks the services that document such a call, and takes anything
+    /// unexpected as "cannot say".
+    async fn lookup(&self, hash: Option<&str>, link: Option<&str>) -> Result<CacheState> {
+        let known = |yes: bool| if yes { CacheState::Cached } else { CacheState::Missing };
+        Ok(match (self.provider.id, hash, link) {
+            ("torbox", Some(hash), _) => {
+                let v = self.get(format!("{TORBOX}/torrents/checkcached?format=object&hash={}", enc(hash))).await?;
+                match &v["data"] {
+                    Value::Object(o) => known(!o.is_empty()),
+                    Value::Null if v["success"] == true => CacheState::Missing,
+                    _ => CacheState::Unknown,
+                }
+            }
+            ("premiumize", _, Some(link)) => {
+                let v = self.post(format!("{PREMIUMIZE}/cache/check"), vec![("items[]", link.into())]).await?;
+                v["response"][0].as_bool().map_or(CacheState::Unknown, known)
+            }
+            ("offcloud", Some(hash), _) => {
+                let v = self.offcloud("cache", json!({ "hashes": [hash] })).await?;
+                match v["cachedItems"].as_array() {
+                    Some(list) => known(list.iter().any(|h| h.as_str().is_some_and(|h| h.eq_ignore_ascii_case(hash)))),
+                    None => CacheState::Unknown,
+                }
+            }
+            _ => CacheState::Unknown,
+        })
     }
 
     // ---- feeds ----------------------------------------------------------------
