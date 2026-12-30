@@ -149,6 +149,8 @@ pub struct Meta {
     pub last_modified: Option<String>,
     pub name: String,
     pub hls: bool,
+    pub content_type: String,
+    pub server: String,
     /// A web page instead of a file.
     pub page: bool,
 }
@@ -181,6 +183,8 @@ impl Meta {
             // Weak validators must not be used with If-Range.
             etag: text(ETAG).filter(|e| !e.starts_with("W/")),
             last_modified: text(LAST_MODIFIED),
+            server: text(reqwest::header::SERVER).unwrap_or_default().chars().take(80).collect(),
+            content_type: content_type.chars().take(120).collect(),
             page: content_type.starts_with("text/html") && h.get(CONTENT_DISPOSITION).is_none(),
             hls: ext == Some("m3u8") || name.to_ascii_lowercase().ends_with(".m3u8"),
             name,

@@ -1,16 +1,18 @@
 use crate::{
-    bundle, file, hls,
+    bundle, file, geo, hls,
     http::{self, Meta, Spec},
     job::{self, Ctx, Live, Outcome},
     limiter::Limiter,
+    logos,
     model::*,
     net::{tor::Tor, RouteConfig, Router},
     providers::{self, Remote},
     schedule,
     secret::Vault,
     store::{State, Store},
+    stream::{self, Upstream},
     torrent::{self, seed},
-    usenet, video, Error, Result,
+    trackers, usenet, video, Error, Result,
 };
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
@@ -31,7 +33,7 @@ const MAX_SOURCE: usize = 64 << 20;
 /// Longer lists do not get progress per file.
 const MAX_FILE_PROGRESS: usize = 300;
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct NewDownload {
     pub url: String,
@@ -57,6 +59,8 @@ pub struct NewDownload {
     /// Load the video of this page.
     pub video: Option<VideoOptions>,
     pub seed: Option<SeedRule>,
+    /// Page this was found on, for its logo.
+    pub site: String,
     #[serde(flatten)]
     pub secrets: Secrets,
 }
@@ -70,8 +74,8 @@ impl NewDownload {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Probe {
     pub file_name: String,
     pub total: Option<u64>,
@@ -87,6 +91,8 @@ pub struct Probe {
     /// A web page. There could be a video on it.
     pub page: bool,
     pub video: Option<video::Found>,
+    pub trackers: u32,
+    pub private: bool,
 }
 
 type Source = (SourceKind, Vec<u8>);
@@ -100,6 +106,8 @@ struct Running {
     on_cancel: Status,
     /// Time, bytes received and bytes sent at the last measurement.
     last: (Instant, u64, u64),
+    /// Received at the last full second.
+    second: (Instant, u64),
     speed: f64,
     upload_speed: f64,
 }
@@ -153,6 +161,8 @@ pub struct Engine {
     /// Supported file hosts per account and when they were asked for.
     pub(crate) hosts: Mutex<HashMap<String, Hosts>>,
     seeds: Mutex<HashMap<Id, Seed>>,
+    /// Links of the last search. They can contain keys and stay in here.
+    pub(crate) found: Mutex<Vec<(u64, String)>>,
     pub(crate) streams: tokio::sync::OnceCell<Arc<crate::stream::Streams>>,
     /// Stands in for all providers in tests.
     #[cfg(test)]
@@ -177,6 +187,7 @@ impl Engine {
         if !queues.iter().any(|q| q.id == MAIN_QUEUE) {
             queues.insert(0, Queue::default());
         }
+        items.iter_mut().for_each(|i| i.stage = Stage::Transfer);
         for i in items.iter_mut().filter(|i| i.status == Status::Active) {
             i.status = Status::Queued;
             recover(i, &settings);
@@ -204,6 +215,7 @@ impl Engine {
             data,
             hosts: Mutex::default(),
             seeds: Mutex::default(),
+            found: Mutex::default(),
             streams: tokio::sync::OnceCell::new(),
             #[cfg(test)]
             provider_base: Mutex::default(),
@@ -285,10 +297,9 @@ impl Engine {
                 dir: settings.dir_for(category),
                 category: category.into(),
                 duplicate,
-                files: Vec::new(),
-                source: None,
                 page: true,
                 video: Some(found),
+                ..Probe::default()
             }
         };
         let look = || async { video::probe(&tools, &self.net, route, &settings, &http::parse_url(&item.url)?).await };
@@ -338,10 +349,8 @@ impl Engine {
             category,
             file_name: name,
             duplicate: self.find_duplicate(&item.url),
-            files: Vec::new(),
-            source: None,
             page,
-            video: None,
+            ..Probe::default()
         })
     }
 
@@ -360,6 +369,8 @@ impl Engine {
             source: source.map(|s| STANDARD.encode(s)),
             page: false,
             video: None,
+            trackers: item.info.trackers,
+            private: item.info.private,
         }
     }
 
@@ -563,10 +574,186 @@ impl Engine {
         self.resume(ids);
     }
 
+    // ---- trackers -----------------------------------------------------------
+
+    /// Trackers for all torrents, except private ones.
+    pub fn trackers(&self) -> Vec<String> {
+        self.secret("trackers").and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    }
+
+    /// Replaces the user's trackers for one torrent, or for all of them.
+    pub fn set_trackers(&self, id: Option<Id>, list: &[String]) -> Result<Vec<String>> {
+        let list = trackers::check_all(list)?;
+        let Some(id) = id else {
+            let mut i = self.lock();
+            i.vault.insert("trackers".into(), serde_json::to_string(&list).map_err(std::io::Error::other)?);
+            i.dirty = true;
+            return Ok(list);
+        };
+        let running = {
+            let mut i = self.lock();
+            let running = i.running.contains_key(&id);
+            let item = i.item(id).filter(|x| x.kind == Kind::Torrent).ok_or(Error::NotFound)?;
+            item.secrets.trackers = list.clone();
+            i.dirty = true;
+            running
+        };
+        if running {
+            // Announces go out at the start, and nothing loaded is lost.
+            self.pause(&[id]);
+            self.resume(&[id]);
+        }
+        Ok(list)
+    }
+
+    pub fn trackers_of(&self, id: Id) -> Result<Vec<String>> {
+        Ok(self.item(id)?.secrets.trackers)
+    }
+
+    /// Keeps what a torrent file tells about itself.
+    pub(crate) fn learn(&self, id: Id, t: &torrent::Torrent) {
+        self.update_item(id, |i| describe(&mut i.info, t));
+    }
+
+    // ---- details ------------------------------------------------------------
+
+    /// Current numbers of a running torrent or download.
+    pub fn detail(&self, id: Id) -> Result<Detail> {
+        let (live, flags) = {
+            let i = self.lock();
+            (i.running.get(&id).map(|r| r.live.clone()), i.settings.torrent.flags)
+        };
+        let seed = self.seeds.lock().unwrap().get(&id).map(|s| s.live.clone());
+        let torrent = match (&live, &seed) {
+            (Some(l), _) => l.torrent.lock().unwrap().clone(),
+            (None, Some(s)) => s.torrent.lock().unwrap().clone(),
+            _ => None,
+        };
+        let mut d = Detail::default();
+        if let Some(o) = live.as_ref().and_then(|l| l.origin.lock().unwrap().clone()) {
+            d.server = o.url.host_str().unwrap_or("").into();
+        }
+        if let Ok(bytes) = std::fs::read(self.sources().join(format!("{id}.torrent"))) {
+            if let Ok(t) = torrent::Torrent::parse(&bytes) {
+                let all = trackers::join(&t.trackers, t.private, &self.trackers_of(id)?, &self.trackers());
+                d.trackers = all.iter().map(|t| trackers::shown(t)).collect();
+                d.trackers.dedup();
+            }
+        }
+        let Some(torrent) = torrent else { return Ok(d) };
+        if let Some(l) = torrent.stats().live {
+            let p = &l.snapshot.peer_stats;
+            (d.known_peers, d.connecting, d.dead) = (p.seen, p.connecting, p.dead);
+            d.pieces_done = l.snapshot.downloaded_and_checked_pieces;
+            d.piece_ms = l.average_piece_download_time.map(|t| t.as_millis() as u64);
+        }
+        if let Some(l) = torrent.live() {
+            let peers = l.per_peer_stats_snapshot(Default::default()).peers;
+            let clean = |t: String| -> String { t.chars().filter(|c| !c.is_control()).take(40).collect() };
+            for (address, p) in peers {
+                let ip = address.parse::<std::net::SocketAddr>().ok().map(|a| a.ip());
+                d.peers.push(Peer {
+                    country: ip.filter(|_| flags).and_then(geo::country).unwrap_or("").into(),
+                    client: clean(p.client_name.unwrap_or_default()),
+                    connection: p.conn_kind.map(|k| k.to_string()).unwrap_or_default(),
+                    down: p.counters.fetched_bytes,
+                    up: p.counters.uploaded_bytes,
+                    pieces: p.counters.downloaded_and_checked_pieces,
+                    errors: p.counters.errors,
+                    address,
+                });
+            }
+            d.peers.sort_by_key(|p| std::cmp::Reverse((p.down + p.up, p.address.clone())));
+            d.peers.truncate(300);
+        }
+        Ok(d)
+    }
+
+    /// Opens a download for a player, also while it is still running.
+    pub async fn play(&self, id: Id, file: Option<usize>) -> Result<String> {
+        let item = self.item(id)?;
+        let streams = self.streams.get_or_try_init(stream::Streams::start).await?;
+        if item.status == Status::Completed {
+            if item.moved || item.kind == Kind::Remote {
+                return Err(Error::Invalid("the file is not on this PC any more"));
+            }
+            let path = item.path();
+            let path = if path.is_dir() {
+                let wanted = file
+                    .and_then(|n| item.files.get(n))
+                    .or_else(|| item.files.iter().filter(|f| f.selected).max_by_key(|f| f.size));
+                bundle::inside(&path, &wanted.ok_or(Error::NotFound)?.path)?
+            } else {
+                path
+            };
+            return if path.is_file() { Ok(streams.open(stream::Kind::File(path))) } else { Err(Error::NotFound) };
+        }
+        let live = self
+            .lock()
+            .running
+            .get(&id)
+            .map(|r| r.live.clone())
+            .ok_or(Error::Invalid("start the download first, then it can be played"))?;
+        let name = item.file_name.clone();
+        match item.kind {
+            Kind::Torrent => {
+                let torrent =
+                    live.torrent.lock().unwrap().clone().ok_or(Error::Invalid("the torrent is still being prepared"))?;
+                let biggest =
+                    || item.files.iter().enumerate().filter(|(_, f)| f.selected).max_by_key(|(_, f)| f.size).map(|(n, _)| n);
+                let n = file.or_else(biggest).ok_or(Error::NotFound)?;
+                let f = item.files.get(n).filter(|f| f.selected).ok_or(Error::Invalid("this file is not selected"))?;
+                Ok(streams.open(stream::Kind::Torrent { torrent, file: n, size: f.size, name: f.path.clone() }))
+            }
+            Kind::Http => {
+                let origin: Option<Arc<Upstream>> = live.origin.lock().unwrap().clone();
+                let (Some(origin), Some(size)) = (origin, item.total) else {
+                    return Err(Error::Invalid(
+                        "the server does not allow jumping within the file, so it can only be played when it is finished",
+                    ));
+                };
+                Ok(streams.open(stream::Kind::Partial { live, origin, path: item.part_path(), size, name }))
+            }
+            Kind::Hls => Ok(streams.open(stream::Kind::Growing { live, path: item.part_path(), name })),
+            // Archives and separate tracks only make sense as a whole.
+            _ => Err(Error::Invalid("this kind of download can only be played when it is finished")),
+        }
+    }
+
+    // ---- logos --------------------------------------------------------------
+
+    fn logo_cache(&self) -> PathBuf {
+        self.data.join("logos")
+    }
+
+    /// Logo of the site of a download as PNG, from the cache or, if the user
+    /// wants that, from the site.
+    pub async fn logo(&self, id: Id) -> Result<Option<Vec<u8>>> {
+        let (item, settings) = (self.item(id)?, self.settings());
+        let host = item.info.site.clone();
+        if host.is_empty() || item.incognito {
+            return Ok(None);
+        }
+        if let Some(known) = logos::stored(&self.logo_cache(), &host) {
+            return Ok(known);
+        }
+        let contacted = !item.kind.is_p2p() && item.kind != Kind::Remote && item.origin.is_none();
+        if !logos::allowed(settings.logos, contacted, item.incognito) {
+            return Ok(None);
+        }
+        let client = self.client_for(settings.route_for(&item), "logo").await?;
+        logos::fetch(&client, &settings.user_agent, &self.logo_cache(), &host).await
+    }
+
+    pub fn clear_logos(&self) {
+        logos::clear(&self.logo_cache());
+    }
+
     // ---- sharing ----------------------------------------------------------
 
     /// Starts sharing finished torrents as long as there are free places.
     pub(crate) fn pump_seeds(&self) {
+        let general = self.trackers();
         let i = self.lock();
         let mut seeds = self.seeds.lock().unwrap();
         for item in i.items.iter().filter(|x| x.seeding && x.status == Status::Completed) {
@@ -585,6 +772,7 @@ impl Engine {
                 route: i.settings.route_for(item),
                 live,
                 cancel,
+                trackers: general.clone(),
             };
             let engine = self.me.clone();
             self.runtime.spawn(async move {
@@ -873,6 +1061,11 @@ impl Engine {
         }
         let client = http::build_client(&s, None)?;
         let mut i = self.lock();
+        for x in &s.indexers {
+            if x.kind == IndexerKind::Web {
+                crate::search::check_rules(&x.url, &x.web)?;
+            }
+        }
         // Accepting the terms is a step of its own.
         s.consent = i.settings.consent.clone();
         s.version = i.settings.version;
@@ -880,6 +1073,7 @@ impl Engine {
         let known = |key: &str| match key.split(':').collect::<Vec<_>>()[..] {
             ["account", id] => s.accounts.iter().any(|a| a.id == id),
             ["news", id] => s.usenet.servers.iter().any(|a| a.id == id),
+            ["indexer", id] => s.indexers.iter().any(|a| a.id == id),
             ["storage", id, _] => s.destinations.iter().any(|a| a.id == id),
             _ => true,
         };
@@ -965,6 +1159,8 @@ impl Engine {
         }
         item.status = Status::Active;
         item.error = None;
+        item.stats.starts += 1;
+        item.stats.started_at.get_or_insert_with(now_ms);
         let snapshot = item.clone();
         self.emit_item(item);
         i.dirty = true;
@@ -986,6 +1182,7 @@ impl Engine {
                 cancel: cancel.clone(),
                 on_cancel: Status::Paused,
                 last: (Instant::now(), 0, 0),
+                second: (Instant::now(), 0),
                 speed: 0.0,
                 upload_speed: 0.0,
             },
@@ -1012,7 +1209,9 @@ impl Engine {
         self.wake.notify_one();
         self.runtime.spawn(async move {
             // The extra task turns a panic into a failed download.
+            let live = ctx.live.clone();
             let result = tokio::spawn(job::run(ctx, snapshot)).await.unwrap_or_else(|e| Err(std::io::Error::other(e).into()));
+            live.over.store(true, Relaxed);
             if let Some(engine) = engine.upgrade() {
                 engine.settle(&mut engine.lock(), id, result);
                 engine.idle.notify_waiters();
@@ -1056,6 +1255,9 @@ impl Engine {
         item.auto_dir = false;
         item.total = m.total.filter(|_| !m.hls);
         item.resumable = Some(m.resumable || m.hls);
+        item.info.content_type = m.content_type.clone();
+        item.info.server = m.server.clone();
+        item.info.modified = m.last_modified.clone().unwrap_or_default();
         item.etag = m.etag.clone();
         item.last_modified = m.last_modified.clone();
         let part = item.part_path();
@@ -1253,6 +1455,10 @@ impl Engine {
             r.speed += (bytes.saturating_sub(r.last.1) as f64 / secs - r.speed) * smooth;
             r.upload_speed += (sent.saturating_sub(r.last.2) as f64 / secs - r.upload_speed) * smooth;
             r.last = (now, bytes, sent);
+            if now.duration_since(r.second.0) >= Duration::from_secs(1) {
+                item.stats.second(bytes.saturating_sub(r.second.1), r.speed as u64, r.live.connections.load(Relaxed));
+                r.second = (r.second.0 + Duration::from_secs(1), bytes);
+            }
             let total = if matches!(item.kind, Kind::Hls | Kind::Video) {
                 Some(r.live.estimate.load(Relaxed)).filter(|&t| t > 0)
             } else {
@@ -1393,6 +1599,25 @@ fn recover(item: &mut Item, settings: &Settings) {
     }
 }
 
+fn describe(info: &mut Info, t: &torrent::Torrent) {
+    info.description = t.comment.clone();
+    info.created_by = t.created_by.clone();
+    info.published = t
+        .created
+        .and_then(|c| chrono::DateTime::from_timestamp(c, 0))
+        .map(|d| d.format("%Y-%m-%d").to_string())
+        .unwrap_or_default();
+    info.hash = t.hash.clone();
+    (info.pieces, info.piece_size) = (Some(t.pieces), Some(t.piece_size));
+    (info.private, info.trackers) = (t.private, t.trackers.len() as u32);
+    if info.site.is_empty() {
+        // Comments often hold the page the torrent comes from.
+        let page = t.comment.split_whitespace().find_map(logos::host_of);
+        info.site =
+            page.or_else(|| t.trackers.iter().find_map(|t| logos::host_of(t)).map(|h| logos::site(&h))).unwrap_or_default();
+    }
+}
+
 fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
@@ -1433,6 +1658,7 @@ fn make_item(new: NewDownload, id: Id, settings: &Settings) -> Result<(Item, Opt
         upload: new.upload.filter(|u| !u.is_empty()),
         incognito: new.incognito,
         seed_rule: new.seed,
+        info: Info { site: logos::host_of(&new.site).unwrap_or_default(), ..Info::default() },
         added_at: now_ms(),
         secrets: new.secrets,
         ..Item::default()
@@ -1448,6 +1674,7 @@ fn make_item(new: NewDownload, id: Id, settings: &Settings) -> Result<(Item, Opt
             let t = torrent::Torrent::parse(&bytes)?;
             item.url = format!("magnet:?xt=urn:btih:{}", t.hash);
             item.kind = Kind::Torrent;
+            describe(&mut item.info, &t);
             suggested = t.name;
             item.files = t.files;
         } else {
@@ -1478,6 +1705,7 @@ fn make_item(new: NewDownload, id: Id, settings: &Settings) -> Result<(Item, Opt
             http::strip_tracking(&mut url);
         }
         item.video = new.video;
+        item.info.site = logos::host_of(url.as_str()).unwrap_or_default();
         item.kind = if item.video.is_some() {
             Kind::Video
         } else if url.path().to_ascii_lowercase().ends_with(".m3u8") {

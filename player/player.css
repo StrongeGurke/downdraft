@@ -1,0 +1,86 @@
+:root {
+  color-scheme: dark;
+  --bg: #15151d;
+  --field: #262633;
+  --line: #34343f;
+  --text: #eeeef4;
+  --dim: #b0b0be;
+  --bad: #ff8f8f;
+}
+:root.light {
+  color-scheme: light;
+  --bg: #f3f3f8;
+  --field: #fff;
+  --line: #d6d6e0;
+  --text: #20202c;
+  --dim: #5c5c6c;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.4 "Source Serif 4", Georgia, serif;
+}
+main {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: #000;
+}
+video {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+#note {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 40px;
+  color: #ddd;
+  text-align: center;
+  pointer-events: none;
+}
+#note.bad {
+  background: #000c;
+  color: var(--bad);
+}
+footer {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 14px;
+}
+label:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--dim);
+}
+select,
+button {
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field);
+  color: var(--text);
+  font: inherit;
+}
+button {
+  margin-left: auto;
+  font-weight: 600;
+}
+:focus-visible {
+  outline: 2px solid #7be0a0;
+  outline-offset: 2px;
+}

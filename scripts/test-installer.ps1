@@ -31,7 +31,13 @@ Test-That (Test-Path 'HKCU:\Software\Downdraft\Capabilities') 'Windows offers it
 
 $tray = Start-Job { param($exe) & $exe } -ArgumentList $exe
 Start-Sleep 3
-Test-That (@(Get-Process downdraft).Count -eq 1) 'a second start does not open a second app'
+$running = { @(Get-CimInstance Win32_Process -Filter "Name='downdraft.exe'") }
+$windows = { @(& $running | Where-Object CommandLine -like '*--window*') }
+Test-That (@(& $running).Count - @(& $windows).Count -eq 1) 'a second start does not open a second app'
+Test-That (@(& $windows).Count -eq 1) 'nor a second window'
+Test-That (Wait-For { Get-Process downdraft | Where-Object MainWindowTitle -eq 'Downdraft' } 20) 'the window is drawn'
+$null = (Get-Process downdraft | Where-Object MainWindowTitle -eq 'Downdraft').CloseMainWindow()
+Test-That (Wait-For { @(& $running).Count -eq 1 } 20) 'closing it leaves only the program in the background'
 Stop-App
 
 node scripts/test-firefox.mjs 'C:\Program Files\Mozilla Firefox\firefox.exe' $exe dist-extension/firefox $env:RUNNER_TEMP

@@ -1,0 +1,554 @@
+about	About	Info
+aboutBody	Free and open source under the Apache License 2.0. Built with librqbit, Tauri and many other open source projects.	Frei und quelloffen unter der Apache-Lizenz 2.0. Gebaut mit librqbit, Tauri und vielen weiteren Open-Source-Projekten.
+aboutLegal	Downdraft is an independent project. It is not affiliated with Internet Download Manager or any of the services it can connect to.	Downdraft ist ein unabhängiges Projekt. Es steht in keiner Verbindung zu Internet Download Manager oder den Diensten, die es anbinden kann.
+aboutSize	about {0}	etwa {0}
+accent	Accent	Akzentfarbe
+accessKey	Access key	Zugangsschlüssel
+actExit	Quit Downdraft	Downdraft beenden
+active	Active	Aktiv
+activeTime	Time loading	Ladezeit
+actNone	Do nothing	Nichts tun
+actShutdown	Shut down the PC	PC herunterfahren
+actSleep	Sleep	Energie sparen
+add	Add download	Download hinzufügen
+addAccount	Add account	Konto hinzufügen
+added	Added	Hinzugefügt
+addFeed	Add feed	Feed hinzufügen
+addIndexer	Add source	Quelle hinzufügen
+address	Address	Adresse
+addresses	Addresses	Adressen
+addressHint	One or more links. Ranges such as file[01-20].zip are expanded.	Ein oder mehrere Links. Bereiche wie datei[01-20].zip werden aufgelöst.
+addServer	Add news server	News-Server hinzufügen
+addStorage	Add storage	Speicherziel hinzufügen
+after	When finished	Wenn fertig
+after_extract	Unpack	Entpacken
+after_none	Do nothing	Nichts tun
+after_open	Open file	Datei öffnen
+after_reveal	Show in folder	Im Ordner zeigen
+age	Date	Datum
+airlock	AirLock	AirLock
+airlockHint	Move it to AirLock at TorBox so that it is kept permanently.	Bei TorBox nach AirLock verschieben, damit es dauerhaft erhalten bleibt.
+airlockOff	Take out of AirLock	Aus AirLock nehmen
+airlockOn	Keep in AirLock	In AirLock behalten
+all	All downloads	Alle Downloads
+apiKey	API key	API-Schlüssel
+archive	Archives	Archive
+asIs	As it is	Unverändert
+audio	Music	Musik
+audioOnly	Only sound	Nur Ton
+audioTrack	Sound	Ton
+author	By	Von
+autostart	Start with Windows	Mit Windows starten
+autoUpdate	Update automatically	Automatisch aktualisieren
+autoUpdateHint	Updates load in the background and are installed when you quit.	Updates laden im Hintergrund und werden beim Beenden installiert.
+average	Average	Durchschnitt
+back	Back	Zurück
+backup	Only for missing parts	Nur für fehlende Teile
+browse	Browse	Auswählen
+browser	Browser	Browser
+browser_ask	Always ask	Immer nachfragen
+browser_default	As usual	Wie üblich
+browser_ignore	Leave to the browser	Dem Browser überlassen
+browser_start	Start at once	Sofort starten
+browserRule	From the browser	Aus dem Browser
+cachedAt	Ready at {0} at once	Bei {0} sofort bereit
+cancel	Cancel	Abbrechen
+cannotPlay	This format cannot be played here. Another player such as VLC or mpv can do it.	Dieses Format lässt sich hier nicht abspielen. Ein anderer Player wie VLC oder mpv kann es.
+categoryDirs	Sort files into folders by type	Dateien nach Typ in Ordner sortieren
+categoryDirsHint	Otherwise everything goes straight into the download folder.	Sonst landet alles direkt im Download-Ordner.
+changeUrl	Change address	Adresse ändern
+check	Test	Testen
+checkHint	Shows which address others see. This asks check.torproject.org.	Zeigt, welche Adresse andere sehen. Dafür wird check.torproject.org gefragt.
+checking	Checking the link	Link wird geprüft
+checkingMagnet	Asking other peers for the contents. This can take a minute.	Der Inhalt wird bei anderen Teilnehmern erfragt. Das kann eine Minute dauern.
+checkingNow	Testing the connection	Verbindung wird getestet
+checkNow	Check now	Jetzt prüfen
+checksum	Checksum (MD5 or SHA-256)	Prüfsumme (MD5 oder SHA-256)
+choose	Choose …	Auswählen …
+chooseFile	Open file	Datei öffnen
+chooseFileShort	File	Datei
+cleanup	Delete archives after unpacking	Archive nach dem Entpacken löschen
+clearDone	Clear completed	Fertige ausblenden
+cleared	Deleted	Gelöscht
+clearLogos	Delete stored logos	Gespeicherte Logos löschen
+clearOnExit	Clear the list when quitting	Liste beim Beenden leeren
+clearOnExitHint	Removes finished downloads from the list. The files stay.	Entfernt fertige Downloads aus der Liste. Die Dateien bleiben.
+client	Program	Programm
+clipboard	Offer copied download links	Kopierte Download-Links anbieten
+close	Close	Schließen
+cloud	Cloud	Cloud
+cloudAccount	Account	Konto
+cloudDelete	Delete from the cloud	Aus der Cloud löschen
+cloudDeleteBody	It is deleted at the provider and cannot be restored. Files on this PC stay.	Es wird beim Anbieter gelöscht und lässt sich nicht wiederherstellen. Dateien auf diesem PC bleiben.
+cloudEmpty	Not a cloud in the sky: nothing is stored in this account.	Wolkenlos: In diesem Konto ist nichts gespeichert.
+cloudFirst	Where torrents and Usenet go	Wohin Torrents und Usenet gehen
+clouds	Cloud accounts	Cloud-Konten
+cloudsHint	These services load torrents, NZB files or links for you. You need your own account there.	Diese Dienste laden Torrents, NZB-Dateien oder Links für dich. Du brauchst dort ein eigenes Konto.
+cloudTip	TorBox and others can load this for you.	TorBox und andere können das für dich laden.
+completed	Completed	Fertig
+componentBody	It is downloaded from its publisher and checked against a fixed checksum before it runs.	Es wird beim Hersteller geladen und vor dem Start mit einer festen Prüfsumme verglichen.
+componentBy	From {0}, {1}, {2}	Von {0}, {1}, {2}
+componentTitle	One more program is needed	Es wird noch ein Programm gebraucht
+confirmBrowser	Ask before starting downloads from the browser	Vor Downloads aus dem Browser nachfragen
+confirmBrowserHint	Otherwise downloads start at once.	Sonst starten Downloads sofort.
+connecting	Connecting	Verbinde
+connections	Connections	Verbindungen
+connectionsNow	Connections and their ranges	Verbindungen und ihre Bereiche
+connectionsPer	Connections per download	Verbindungen pro Download
+consent1	Torrents and Usenet have many legitimate uses, such as Linux images, open data and free media. They are also often used to share copyrighted works without permission.	Torrents und Usenet haben viele legitime Zwecke, etwa Linux-Abbilder, offene Daten und freie Medien. Sie werden aber auch oft genutzt, um geschützte Werke ohne Erlaubnis zu verbreiten.
+consent2	We clearly reject any illegal use.	Wir sprechen uns klar gegen jede illegale Nutzung aus.
+consent3	Downdraft is only a download client. It contains no content and no sources; the search only asks sources that you add yourself. We neither know nor control what you search for or load. You alone are responsible for having the right to download and share it, and for following the law and the terms of your providers.	Downdraft ist nur ein Download-Programm. Es enthält keine Inhalte und keine Quellen; die Suche fragt nur Quellen, die du selbst hinzufügst. Wir wissen nicht und bestimmen nicht, was du suchst oder lädst. Du allein bist dafür verantwortlich, dass du es laden und teilen darfst und Gesetze sowie Bedingungen deiner Anbieter einhältst.
+consent4	Other participants of a torrent can see your IP address unless you use a VPN, proxy or Tor. No setting makes you fully anonymous.	Andere Teilnehmer eines Torrents sehen deine IP-Adresse, wenn du kein VPN, keinen Proxy und kein Tor nutzt. Keine Einstellung macht dich vollständig anonym.
+consentAccept	Agree	Zustimmen
+consentAgree	I have read this and will use torrents and Usenet only for content I am allowed to load.	Ich habe das gelesen und nutze Torrents und Usenet nur für Inhalte, die ich laden darf.
+consentGiven	You have agreed to the terms of use	Du hast den Nutzungshinweisen zugestimmt
+consentMissing	Your agreement is needed before the first download	Vor dem ersten Download ist deine Zustimmung nötig
+consentNeeded	Torrents and Usenet need your agreement once.	Für Torrents und Usenet ist einmalig deine Zustimmung nötig.
+consentTitle	Before you use torrents and Usenet	Bevor du Torrents und Usenet nutzt
+contents	Contents	Inhalt
+contentType	Type	Typ
+copied	Copied. Light as air.	Kopiert. Leicht wie Luft.
+copyLink	Copy link	Link kopieren
+copyMagnet	Copy magnet link	Magnet-Link kopieren
+copyTo	Copy to {0}	Nach {0} kopieren
+copyToLabel	Then copy to	Danach kopieren nach
+copyUrl	Copy address	Adresse kopieren
+copyValue	Copy	Kopieren
+countdown	“{0}” is finished	„{0}“ ist fertig
+countdownBody	{0} in {1} seconds.	{0} in {1} Sekunden.
+country	Country	Land
+createdBy	Made with	Erstellt mit
+dark	Dark	Dunkel
+data	Data	Daten
+days	Days	Tage
+deadPeers	Unreachable	Nicht erreichbar
+defaultApp	Choose in Windows	In Windows wählen
+defaultAppHint	Open magnet links, torrents and NZB files with Downdraft	Magnet-Links, Torrents und NZB-Dateien mit Downdraft öffnen
+defaultValue	Default	Standard
+deleteFiles	Also move finished files to the recycle bin	Fertige Dateien auch in den Papierkorb verschieben
+deleteLocal	Then remove it from this PC	Danach von diesem PC entfernen
+deleteLocalHint	Only after the copy is complete.	Erst wenn die Kopie vollständig ist.
+deleteQueue	Delete queue	Warteschlange löschen
+deleteType	Delete type	Typ löschen
+deliveredBy	Delivered by	Geliefert von
+description	Description	Beschreibung
+details	Details	Details
+dht	Find peers without a tracker (DHT)	Teilnehmer ohne Tracker finden (DHT)
+dhtHint	Always off with a proxy or Tor.	Mit Proxy oder Tor immer aus.
+disclaimer	Disclaimer	Haftungshinweis
+disk	Disk images	Datenträgerabbilder
+diskSpeed	Disk	Festplatte
+document	Documents	Dokumente
+done	Done	Fertig
+doneClean	Done, no virus in the air	Fertig, kein Virus in der Luft
+doneCloud	Done, stays in the cloud	Fertig, bleibt in der Cloud
+doneMoved	Done, moved to storage	Fertig, liegt am Speicherziel
+downloadDir	Download folder	Download-Ordner
+duplicate	This address is already in the list.	Diese Adresse steht schon in der Liste.
+duration	Length	Länge
+e_auth	The door is shut: the server requires a user name and password.	Hier zieht es nicht durch: Der Server verlangt Benutzername und Passwort.
+e_cancelled	Cancelled.	Abgebrochen.
+e_changed	The wind has turned: the file on the server has changed. Start over to get the new version.	Der Wind hat gedreht: Die Datei auf dem Server hat sich geändert. Beginne neu, um die neue Fassung zu laden.
+e_checksum	Something got ruffled: the checksum does not match, the file is damaged.	Da wurde etwas zerzaust: Die Prüfsumme stimmt nicht, die Datei ist beschädigt.
+e_consent	Your agreement is needed for torrents and Usenet.	Für Torrents und Usenet ist deine Zustimmung nötig.
+e_diskFull	No room to land: the disk is full.	Kein Platz zum Landen: Die Festplatte ist voll.
+e_expired	Gone with the wind: the link has expired or does not exist. Change the address to continue.	Vom Winde verweht: Der Link ist abgelaufen oder existiert nicht. Ändere die Adresse, um weiterzumachen.
+e_incomplete	The draft was cut off: the connection broke in the middle.	Der Luftzug ist abgerissen: Die Verbindung brach mittendrin ab.
+e_insecure	Too drafty: the address is not encrypted, so anyone could listen in.	Hier zieht es durch: Die Adresse ist unverschlüsselt, jeder könnte mitlesen.
+e_invalid	That is not possible right now.	Das ist gerade nicht möglich.
+e_invalidUrl	That is not a valid web address.	Das ist keine gültige Webadresse.
+e_io	A bumpy landing: the file could not be written.	Holprige Landung: Die Datei konnte nicht geschrieben werden.
+e_missing	We need a tailwind: a program for this is not installed.	Uns fehlt Rückenwind: Ein dafür nötiges Programm ist nicht installiert.
+e_network	Dead calm on the line: the server cannot be reached.	Flaute in der Leitung: Der Server ist nicht erreichbar.
+e_notFound	Vanished into thin air: the file is no longer there.	In Luft aufgelöst: Die Datei ist nicht mehr da.
+e_provider	The provider reported a problem.	Der Anbieter hat ein Problem gemeldet.
+e_status	The server has the wind against it and reported an error.	Der Server hat Gegenwind und meldet einen Fehler.
+e_threat	Bad air: a threat was found and the file was not kept.	Dicke Luft: Es wurde eine Bedrohung gefunden, die Datei wurde nicht behalten.
+e_unprotected	We stay on the ground: the chosen protected connection is not available, so nothing was sent.	Wir bleiben am Boden: Der gewählte geschützte Weg ist nicht verfügbar, deshalb wurde nichts gesendet.
+e_unsupported	Nothing to catch here: no video that can be loaded was found.	Hier ist nichts zu fangen: Es wurde kein ladbares Video gefunden.
+ebook	E-books	E-Books
+editQueue	Edit queue	Warteschlange bearbeiten
+effectsHint	Windows' own setting for animations is respected as well.	Die Windows-Einstellung für Animationen wird ebenfalls beachtet.
+email	E-mail	E-Mail
+emptyBody	Paste a link with Ctrl+V, drop a file into the window, or add a download yourself. We will get wind of it.	Füge einen Link mit Strg+V ein, zieh eine Datei ins Fenster oder leg selbst einen Download an. Wir bekommen dann Wind davon.
+emptyFilter	Nothing but thin air in this view.	In dieser Ansicht ist nichts als Luft.
+emptyTitle	No draft in here yet	Hier zieht noch nichts
+endings	File endings	Dateiendungen
+endpoint	Endpoint	Endpunkt
+errors	Errors	Fehler
+everyMinutes	every {0} min	alle {0} min
+everything	All	Alle
+extChrome	Add to Chrome	Zu Chrome hinzufügen
+extFirefox	Add to Firefox	Zu Firefox hinzufügen
+extHint	The extension hands downloads, links and video streams to Downdraft. If Downdraft is not running, it is started.	Die Erweiterung übergibt Downloads, Links und Videostreams an Downdraft. Läuft Downdraft nicht, wird es gestartet.
+extract	Unpack archives	Archive entpacken
+failed	Failed	Fehlgeschlagen
+feeds	Feeds	Feeds
+feedsHint	The service checks these addresses and loads new entries by itself. TorBox offers this with its Pro plan.	Der Dienst prüft diese Adressen und lädt neue Einträge von selbst. Bei TorBox gehört das zum Pro-Tarif.
+fileName	File name	Dateiname
+findVideo	Look for a video	Nach einem Video suchen
+finishedAt	Finished	Abgeschlossen
+flags	Show countries of peers	Länder der Teilnehmer zeigen
+flagsHint	Looked up in a table inside of Downdraft. No address is sent anywhere.	Wird in einer Tabelle in Downdraft nachgeschlagen. Keine Adresse wird irgendwohin gesendet.
+folder	Folder	Ordner
+font	Fonts	Schriften
+format	Format	Format
+found	already on this PC	schon auf diesem PC
+from	From	Von
+general	General	Allgemein
+getKey	Get key	Schlüssel holen
+giveBack	Share while downloading	Beim Laden teilen
+giveBackHint	Many torrents are faster this way.	Viele Torrents sind so schneller.
+hash	Info hash	Info-Hash
+historyDays	Remove finished downloads from the list after days (0 = never)	Fertige Downloads aus der Liste entfernen nach Tagen (0 = nie)
+hls	Video stream	Videostream
+http	Direct link	Direkter Link
+httpsOnly	Encrypted connections only	Nur verschlüsselte Verbindungen
+httpsOnlyHint	Refuses addresses that start with http://.	Lehnt Adressen ab, die mit http:// beginnen.
+idle	Becalmed	Flaute
+image	Images	Bilder
+incognito	Private download	Privater Download
+incognitoHint	Disappears from the list when it is finished.	Verschwindet aus der Liste, sobald er fertig ist.
+indexers	Search sources	Suchquellen
+indexersHint	Search terms only go to the sources you turn on here, along the route for torrents and Usenet. Sources on this PC or in your home network are asked directly. Nothing about your searches is stored.	Suchbegriffe gehen nur an die Quellen, die du hier einschaltest, auf dem Weg für Torrents und Usenet. Quellen auf diesem PC oder im Heimnetz werden direkt gefragt. Über deine Suchen wird nichts gespeichert.
+install	Install	Installieren
+installAll	Install all ({0})	Alle installieren ({0})
+integration	Accept downloads from the browser extension	Downloads von der Browser-Erweiterung annehmen
+integrationHint	The extension needs no code and no open port.	Die Erweiterung braucht keinen Code und keinen offenen Port.
+islandMoves	Animate the island	Island animieren
+isPage	This is a web page	Das ist eine Webseite
+keepCloudHint	The provider downloads it, nothing is saved on this PC.	Der Anbieter lädt es herunter, auf diesem PC wird nichts gespeichert.
+kind_newznab	Newznab (Usenet)	Newznab (Usenet)
+kind_prowlarr	Prowlarr	Prowlarr
+kind_torznab	Torznab (Jackett and others)	Torznab (Jackett und andere)
+kind_web	Own site or feed	Eigene Seite oder Feed
+language	Language	Sprache
+languages	Languages	Sprachen
+later	Add paused	Angehalten hinzufügen
+left	{0} left	noch {0}
+letsGo	Get started	Los geht's
+libraryName	Library	Bibliothek
+licenses	Licences	Lizenzen
+light	Light	Hell
+limit	Speed limit	Tempolimit
+limitOff	Unlimited	Unbegrenzt
+limitOn	Limited to {0}	Begrenzt auf {0}
+limitValue	Limit in MB/s	Limit in MB/s
+loadedThere	{0} loaded	{0} geladen
+loadHere	Load to this PC	Auf diesen PC laden
+loading	Loading	Lädt
+loadTo	Where to	Wohin
+logos_all	Also from the sites of torrents	Auch von den Seiten der Torrents
+logos_contacted	Also from sites I download from	Auch von Seiten, von denen ich lade
+logos_offline	Only the ones included	Nur die mitgelieferten
+logosHint	Logos of well-known sites are part of Downdraft. Others can be fetched from the site itself, along the route of the download and never through a third party. They are kept for 60 days. Private downloads are left out.	Logos bekannter Seiten sind in Downdraft enthalten. Andere können direkt von der Seite geholt werden, auf dem Weg des Downloads und nie über Dritte. Sie bleiben 60 Tage gespeichert. Private Downloads sind ausgenommen.
+logosTitle	Logos of sources	Logos der Quellen
+look	Appearance	Darstellung
+mainQueue	Main queue	Hauptschlange
+maxActive	Simultaneous downloads	Gleichzeitige Downloads
+maximize	Maximize	Maximieren
+maxSeeding	Shared at the same time	Gleichzeitig geteilt
+metadata	Save title, artist and chapters in the file	Titel, Interpret und Kapitel in der Datei speichern
+minimize	Minimize	Minimieren
+model	3D models	3D-Modelle
+modifiedAt	Changed on the server	Auf dem Server geändert
+more	More options	Weitere Optionen
+mostConnections	Most connections	Meiste Verbindungen
+moveTo	Move to {0}	Verschieben nach {0}
+name	Name	Name
+nDone	Touchdown! Download complete	Gelandet! Download abgeschlossen
+network	Network	Netzwerk
+newQueue	New queue	Neue Warteschlange
+newsServer	News server	News-Server
+newType	New type	Neuer Typ
+next	Next	Weiter
+nFailed	Oops, we couldn't down that draft	Hoppla, da ging uns die Puste aus: Download fehlgeschlagen
+nFiles	{0} files	{0} Dateien
+nLinks	{0} links	{0} Links
+nMore	and {0} more	und {0} weitere
+no	No	Nein
+noDrop	Drop files here	Dateien hier ablegen
+noPeers	Nobody is connected right now. It is a lonely draft.	Gerade ist niemand verbunden. Ein einsamer Luftzug.
+noResume	The server does not support resuming.	Der Server unterstützt kein Fortsetzen.
+noTelemetry	Downdraft collects no usage data. Passwords and keys are encrypted with your Windows account.	Downdraft sammelt keine Nutzungsdaten. Passwörter und Schlüssel sind mit deinem Windows-Konto verschlüsselt.
+notifications	Notify when a download ends	Benachrichtigen, wenn ein Download endet
+now	Do it now	Sofort ausführen
+nowhere	Nowhere	Nirgendwohin
+nResults	{0} results	{0} Treffer
+nSeeding	{0} shared	{0} werden geteilt
+nVideos	{0} videos	{0} Videos
+offline	offline	offline
+onlyCloud	Only to {0}	Nur zu {0}
+open	Open file	Datei öffnen
+openAnyway	Open anyway	Trotzdem öffnen
+openDetails	Open page	Seite öffnen
+openPage	Open page	Seite öffnen
+optional	optional	optional
+original	Original	Original
+other	Other	Sonstiges
+otherPlayer	Open in another player	In anderem Player öffnen
+overhead	Received twice or wasted	Doppelt oder umsonst geladen
+ownDir	Always use this folder	Immer diesen Ordner verwenden
+p2p	Torrent & Usenet	Torrent & Usenet
+pageHint	Downdraft can load the video on this page. It needs these programs for that.	Downdraft kann das Video auf dieser Seite laden. Dafür braucht es diese Programme.
+parallel	Simultaneous downloads	Gleichzeitige Downloads
+password	Password	Passwort
+passwordBody	For protected archives the password is enough.	Bei geschützten Archiven genügt das Passwort.
+pasteKey	Paste the key here	Schlüssel hier einfügen
+pause	Pause	Anhalten
+pauseAll	Pause all	Alle anhalten
+paused	Paused	Angehalten
+peak	Peak	Spitze
+peers	Peers per torrent	Teilnehmer pro Torrent
+peersNow	Peers	Teilnehmer
+pieces	Pieces	Teile
+piecesOf	{0} of {1}, {2} each	{0} von {1}, je {2}
+pieceTime	Time per piece	Zeit pro Teil
+play	Play	Abspielen
+playFile	Play this file	Diese Datei abspielen
+port	Port	Port
+prioritize	Move to front	Nach vorne stellen
+privacy	Privacy & safety	Schutz & Sicherheit
+privacyFirst	Nothing is sent without your choice	Ohne deine Wahl wird nichts gesendet
+privacyPolicy	Privacy	Datenschutz
+privacyTitle	Privacy	Privatsphäre
+privateNotifications	Hide file names in notifications	Dateinamen in Benachrichtigungen verbergen
+privateTorrent	Private torrent	Privater Torrent
+program	Programs	Programme
+progress	Progress	Fortschritt
+prowlarrHint	Address and key are in Prowlarr under Settings, General. All indexers that are active there are searched.	Adresse und Schlüssel stehen in Prowlarr unter Settings, General. Durchsucht werden alle dort aktiven Indexer.
+proxyUrl	Proxy address	Proxy-Adresse
+publishedAt	Published	Veröffentlicht
+quality	Quality	Qualität
+qualityBest	Best	Beste
+queue	Queue	Warteschlange
+queued	Waiting	Wartet
+queues	Queues	Warteschlangen
+ratio	Ratio {0}	Verhältnis {0}
+ratioLabel	Ratio	Verhältnis
+reannounce	Look for more peers	Mehr Teilnehmer suchen
+received	Received	Empfangen
+receivedAll	Received in total	Insgesamt empfangen
+referer	Referer	Referer
+refresh	Refresh	Aktualisieren
+region	Region	Region
+remaining	Remaining	Verbleibend
+remote	Cloud	Cloud
+remove	Remove	Entfernen
+removeBody	Data of unfinished downloads is deleted.	Daten unfertiger Downloads werden gelöscht.
+removeMany	{0} downloads	{0} Downloads
+removeTitle	Remove {0}?	{0} entfernen?
+rename	Name and tags	Name und Tags
+repair	Repair damaged downloads	Beschädigte Downloads reparieren
+reportProblem	Report a problem	Problem melden
+restart	Start over	Neu beginnen
+resume	Resume	Fortsetzen
+resumeAll	Resume all	Alle fortsetzen
+retries	Retries after an error	Wiederholungen bei Fehlern
+reveal	Show in folder	Im Ordner zeigen
+review	Read	Ansehen
+riskDisguised	This file is not what it seems	Diese Datei gibt sich als etwas anderes aus
+riskDisguisedBody	{0} looks like a document or media file but is a program. This is a common trick of malware.	{0} sieht aus wie ein Dokument oder eine Mediendatei, ist aber ein Programm. Das ist ein häufiger Trick von Schadsoftware.
+riskFlagged	Scanners warn about this file	Scanner warnen vor dieser Datei
+riskFlaggedBody	Several scanners at VirusTotal consider {0} dangerous. It is safer not to open it.	Mehrere Scanner bei VirusTotal halten {0} für gefährlich. Öffne die Datei besser nicht.
+riskProgram	Open this program?	Dieses Programm öffnen?
+riskProgramBody	{0} can change your PC. Open it only if you trust where it comes from.	{0} kann deinen PC verändern. Öffne es nur, wenn du der Quelle vertraust.
+route	Connection	Verbindungsweg
+route_direct	Direct	Direkt
+route_proxy	Proxy	Proxy
+route_tor	Tor	Tor
+route_vpn	VPN only	Nur VPN
+routeGeneral	Downloads	Downloads
+routeHint	If the chosen way is not available, downloads wait. They never fall back to the direct connection.	Ist der gewählte Weg nicht verfügbar, warten die Downloads. Sie weichen nie auf die direkte Verbindung aus.
+routeP2p	Torrent and Usenet	Torrent und Usenet
+rule_date	Date	Datum
+rule_leechers	Leechers	Leecher
+rule_link	Link to the torrent, NZB or magnet	Link zu Torrent, NZB oder Magnet
+rule_rows	Rows	Zeilen
+rule_seeders	Seeders	Seeder
+rule_size	Size	Größe
+rule_title	Title	Titel
+rule_usenet	Delivers NZB files	Liefert NZB-Dateien
+save	Save	Speichern
+scan	Virus scan	Virenscan
+scan_clean	Nothing found	Nichts gefunden
+scan_threat	Threat found	Bedrohung gefunden
+scan_unknown	Could not be scanned	Nicht prüfbar
+scanHint	Microsoft Defender checks each file before it gets its final name. Free and on this PC. Choose the types under File types.	Microsoft Defender prüft jede Datei, bevor sie ihren endgültigen Namen bekommt. Kostenlos und auf diesem PC. Die Typen wählst du unter Dateitypen.
+scanMissing	Microsoft Defender is not available on this PC, so files cannot be scanned.	Microsoft Defender ist auf diesem PC nicht verfügbar, Dateien können nicht geprüft werden.
+scanmode_all	Everything	Alles
+scanmode_off	Nothing	Nichts
+scanmode_selected	Only the chosen file types	Nur gewählte Dateitypen
+scanTitle	Virus scan	Virenscan
+scanType	Scan for viruses	Auf Viren prüfen
+scanWhat	Scan finished downloads	Fertige Downloads prüfen
+schedule	Run on a schedule	Nach Zeitplan ausführen
+search	Search	Suchen
+searchHint	What are you looking for?	Was suchst du?
+searchIdle	Searches your own sources	Durchsucht deine eigenen Quellen
+searching	Asking {0} sources	Frage {0} Quellen
+searchNoIndexers	No sources yet	Noch keine Quellen
+searchNoIndexersHint	Downdraft comes without any sources. Connect Prowlarr, or add a Torznab, Newznab or own source.	Downdraft bringt keine Quellen mit. Verbinde Prowlarr oder füge eine Torznab-, Newznab- oder eigene Quelle hinzu.
+searchNone	Nothing found. Not even a light breeze.	Nichts gefunden. Nicht mal ein laues Lüftchen.
+searchNow	Search	Suchen
+searchPage	Search	Suche
+seed_always	Always	Immer
+seed_never	Never	Nie
+seed_ratio	Up to a ratio	Bis zu einem Verhältnis
+seed_time	For some time	Für eine bestimmte Zeit
+seedAddSite	Rule for one site	Regel für eine Seite
+seedAfter	Share when finished	Nach dem Download teilen
+seeders	Seeders	Seeder
+seedHint	A rule for a site applies to all torrents with its tracker. Only complete torrents can be shared, and your PC contacts the others itself, so no port has to be open.	Eine Regel für eine Seite gilt für alle Torrents mit deren Tracker. Nur vollständige Torrents lassen sich teilen. Dein PC spricht die anderen selbst an, deshalb muss kein Port offen sein.
+seedHours	Hours	Stunden
+seeding	Sharing	Wird geteilt
+seedRatio	Ratio	Verhältnis
+seedSite	Address of the tracker	Adresse des Trackers
+seedsPeers	Connected, known, connecting	Verbunden, bekannt, im Aufbau
+seedStart	Share	Teilen
+seedStop	Stop sharing	Teilen beenden
+seedTitle	Sharing finished torrents	Fertige Torrents teilen
+sendReferrer	Tell servers which page a link came from	Servern die Herkunftsseite mitteilen
+sendReferrerHint	Some servers refuse downloads without it.	Manche Server verweigern Downloads sonst.
+sent	Sent	Gesendet
+server	Server	Server
+serverSoftware	Server software	Serversoftware
+settings	Settings	Einstellungen
+setupAgain	Open the setup assistant	Einrichtung öffnen
+signIn	Sign in	Anmelden
+signInCode	Enter this code on the page:	Gib diesen Code auf der Seite ein:
+size	Size	Größe
+skip	Skip	Überspringen
+sortNew	Newest first	Neueste zuerst
+source	Source	Quelle
+sourceCode	Source code	Quellcode
+sourceOf	Source	Quelle
+speed	Speed	Tempo
+speedLimitItem	Speed limit (KB/s, 0 = none)	Tempolimit (KB/s, 0 = keins)
+speedOverTime	Speed over the whole download	Geschwindigkeit über den ganzen Download
+stage_cloud	Loading in the cloud	Lädt in der Cloud
+stage_connecting	Connecting	Verbinde
+stage_converting	Converting	Umwandeln
+stage_extracting	Unpacking	Entpacke
+stage_repairing	Repairing	Repariere
+stage_scanning	Scanning for viruses	Virenscan läuft
+stage_uploading	Copying to storage	Kopiere zum Speicherziel
+stage_verifying	Checking the data	Prüfe Daten
+start	Download	Herunterladen
+startedAt	Started	Gestartet
+startNow	Start now	Jetzt starten
+startQueue	Start queue	Warteschlange starten
+starts	Starts	Starts
+stats	Statistics	Statistik
+statsOf	Statistics for {0}	Statistik zu {0}
+status	Status	Status
+stopQueue	Stop queue	Warteschlange anhalten
+storage	Storage	Speicherziele
+storageHint	Finished downloads can be copied to these places. The file is saved on this PC first.	Fertige Downloads lassen sich hierhin kopieren. Die Datei wird zuerst auf diesem PC gespeichert.
+stream	Video stream	Videostream
+stripTracking	Remove tracking from links	Tracking aus Links entfernen
+stripTrackingHint	Cuts parameters such as utm_source or fbclid.	Entfernt Parameter wie utm_source oder fbclid.
+subtitle	Subtitles	Untertitel
+subtitles	Subtitles	Untertitel
+system	System	System
+systemProxy	Use the Windows proxy for direct downloads	Windows-Proxy für direkte Downloads nutzen
+tAdded	{0} joined the queue. No drafty delays, promised.	{0} steht in der Schlange. Hier zieht es nicht, es lädt.
+tags	Tags	Tags
+tagsHint	Separated by commas	Mit Kommas getrennt
+targetFolder	Folder there	Ordner dort
+tClipboard	Link copied: {0}	Link kopiert: {0}
+tClipboardMany	{0} links copied	{0} Links kopiert
+tDone	{0} has landed	{0} ist gelandet
+tFailed	Oops, we couldn't down that draft: {0}	Hoppla, den Zug haben wir verpasst: {0}
+theme	Theme	Design
+thisPc	This PC	Auf diesen PC
+tls	Encrypted (TLS)	Verschlüsselt (TLS)
+topic_all	Everything	Alles
+topic_audio	Music	Musik
+topic_books	Books	Bücher
+topic_movies	Films	Filme
+topic_software	Software	Software
+topic_tv	Series	Serien
+torHint	Starts by itself when a download needs it and ends afterwards. Tor is slow, and the Tor Project advises against using it for torrents.	Startet von selbst, wenn ein Download es braucht, und endet danach. Tor ist langsam, und das Tor-Projekt rät von Torrents darüber ab.
+torP2p	Tor is slow for torrents and the Tor Project advises against it. A VPN is the better choice.	Tor ist für Torrents langsam und das Tor-Projekt rät davon ab. Ein VPN ist die bessere Wahl.
+torrent	Torrent	Torrent
+torznabHint	The address ends with /api or /torznab. A key is only sent encrypted or within your home network.	Die Adresse endet auf /api oder /torznab. Ein Schlüssel wird nur verschlüsselt oder im Heimnetz gesendet.
+trackers	Trackers	Tracker
+trackersCount	{0} trackers	{0} Tracker
+trackersGlobal	Trackers for all torrents	Tracker für alle Torrents
+trackersHint	One address per line, with udp://, http:// or https://. Each tracker learns your address and what you load. They are stored encrypted and never used for private torrents.	Eine Adresse pro Zeile, mit udp://, http:// oder https://. Jeder Tracker erfährt deine Adresse und was du lädst. Sie werden verschlüsselt gespeichert und nie für private Torrents benutzt.
+trackersOwn	Extra trackers for this torrent	Zusätzliche Tracker für diesen Torrent
+trackersOwnHint	One address per line. Private torrents allow only their own trackers, so add others there at your own risk.	Eine Adresse pro Zeile. Private Torrents erlauben nur ihre eigenen Tracker, füge dort andere nur auf eigenes Risiko hinzu.
+trackersSaved	{0} trackers saved	{0} Tracker gespeichert
+transfers	Transfers	Übertragung
+tray	Keep running in the tray when closed	Beim Schließen im Infobereich weiterlaufen
+trayHint	Uses very little memory because the window is closed completely.	Braucht sehr wenig Speicher, weil das Fenster ganz geschlossen wird.
+tSignIn	Sign in in your browser	Melde dich im Browser an
+tStarted	Up in the air, soon down here: {0}	Liegt in der Luft und kommt gleich runter: {0}
+types	File types	Dateitypen
+typesHint	Each file type can have its own folder, speed, connection and actions.	Jeder Dateityp kann eigene Regeln für Ordner, Tempo, Verbindung und Aktionen haben.
+unfinished	Unfinished	Unfertig
+uninstall	Uninstall	Deinstallieren
+unknownSize	Unknown size	Größe unbekannt
+unlockLinks	Use for file hosts	Für Filehoster verwenden
+unlockLinksHint	Links to supported hosts are sent to {0} and loaded through it.	Links zu unterstützten Hostern gehen an {0} und werden darüber geladen.
+until	Until	Bis
+untilDate	until {0}	bis {0}
+updatePortable	Download the new version	Neue Version herunterladen
+updateReady	Version {0} is ready	Version {0} ist bereit
+updateRestart	Restart now	Jetzt neu starten
+uploaded	Uploaded	Hochgeladen
+uploadLimit	Upload limit (KB/s, 0 = none)	Upload-Limit (KB/s, 0 = keins)
+uploads	{0} up	{0} hoch
+uploadSpeed	Upload	Upload
+upToDate	Downdraft is up to date. Fresh air guaranteed.	Downdraft ist aktuell. Frischer geht die Luft nicht.
+usenet	Usenet	Usenet
+userAgent	User agent	User-Agent
+username	User name	Benutzername
+viaCloud	Through {0}	Über {0}
+viaCloudHint	{0} loads it first, then it comes from there to this PC. Others only see the address of {0}.	{0} lädt es zuerst, danach kommt es von dort auf diesen PC. Andere sehen nur die Adresse von {0}.
+video	Video	Videos
+videoFound	Video found	Video gefunden
+videos	Videos from pages	Videos von Webseiten
+videosHint	Paste the address of a page, and Downdraft loads its video or music with yt-dlp. This works with more than a thousand sites. Load only what you are allowed to.	Füge die Adresse einer Seite ein, und Downdraft lädt deren Video oder Musik mit yt-dlp. Das klappt mit über tausend Seiten. Lade nur, was du laden darfst.
+vpnAdapter	VPN adapter	VPN-Adapter
+vpnAuto	Detect automatically	Automatisch erkennen
+vpnHint	Your VPN app has to be connected. Downdraft only uses its adapter and stops when it disappears.	Deine VPN-App muss verbunden sein. Downdraft nutzt nur deren Adapter und stoppt, sobald er verschwindet.
+vt_lookup	By checksum only	Nur per Prüfsumme
+vt_off	Never	Nie
+vt_upload	Also upload unknown files	Unbekannte Dateien auch hochladen
+vtClean	0 of {0} object	0 von {0} schlagen an
+vtFlagged	Flagged by {0} of {1} scanners	Von {0} von {1} Scannern gemeldet
+vtHint	A second opinion from about 70 scanners after Defender, for the same file types. Only the checksum is sent, and private downloads are left out. Free keys are for personal use and allow 4 requests per minute and 500 per day.	Eine zweite Meinung von rund 70 Scannern nach Defender, für dieselben Dateitypen. Es wird nur die Prüfsumme gesendet, private Downloads bleiben außen vor. Kostenlose Schlüssel sind für private Nutzung und erlauben 4 Anfragen pro Minute und 500 am Tag.
+vtKey	Your free API key	Dein kostenloser API-Schlüssel
+vtOpen	Show report at VirusTotal	Bericht bei VirusTotal zeigen
+vtSome	{0} of {1} object	{0} von {1} schlagen an
+vtUploadHint	Files up to 32 MB that nobody has checked yet are uploaded. VirusTotal shares them with security companies, so do not use this for personal documents.	Dateien bis 32 MB, die noch niemand geprüft hat, werden hochgeladen. VirusTotal gibt sie an Sicherheitsfirmen weiter. Nutze das nicht für persönliche Dokumente.
+vtWhat	Ask VirusTotal	VirusTotal fragen
+warnRisky	Warn before opening programs	Vor dem Öffnen von Programmen warnen
+warnRiskyHint	Also detects programs that pretend to be documents.	Erkennt auch Programme, die sich als Dokument ausgeben.
+watch	Play	Abspielen
+watchHint	Works while it is still loading	Geht auch, während noch geladen wird
+webHint	Put {query} where the search term goes. Without rows the site has to answer with an RSS feed. Selectors are CSS, and @href takes an attribute.	Setze {query} an die Stelle des Suchbegriffs. Ohne Zeilen muss die Seite mit einem RSS-Feed antworten. Selektoren sind CSS, mit @href nimmst du ein Attribut.
+weekdays	Mo Tu We Th Fr Sa Su	Mo Di Mi Do Fr Sa So
+welcome	Welcome to Downdraft	Willkommen bei Downdraft
+welcomeBody	Nice to have you here. A few questions and everything fits you. Sensible answers are already chosen.	Schön, dass du da bist. Ein paar Fragen, dann passt alles zu dir. Sinnvolle Antworten sind schon ausgewählt.
+whenDone	When finished	Wenn alles fertig ist
+why7zip	Unpacks RAR and 7z archives.	Entpackt RAR- und 7z-Archive.
+whyDeno	Needed for YouTube.	Nötig für YouTube.
+whyFfmpeg	Joins picture and sound.	Fügt Bild und Ton zusammen.
+whyTool	Needed for {0}.	Nötig für {0}.
+whyYtdlp	Finds the videos and keeps itself up to date.	Findet die Videos und hält sich selbst aktuell.
+windowFailed	Oops, our window is jammed. The graphics driver may need an update. Downloads keep running.	Hoppla, unser Fenster klemmt. Vielleicht braucht der Grafiktreiber ein Update. Downloads laufen weiter.
+wizAgain	You find all of this in the settings, together with this assistant.	All das findest du in den Einstellungen, auch diese Einrichtung.
+wizBasics	The basics	Das Wichtigste
+wizBrowser	Downloads from the browser	Downloads aus dem Browser
+wizDoneBody	Paste a link with Ctrl+V, drop one into the window, or click Add download.	Füge einen Link mit Strg+V ein, zieh ihn ins Fenster oder klicke auf Download hinzufügen.
+wizLooks	Logos and countries	Logos und Länder
+wizP2p	Torrents, Usenet and clouds	Torrents, Usenet und Clouds
+wizSafety	Safety	Sicherheit
+wizVideo	Videos from web pages	Videos von Webseiten
+works	Works	Funktioniert
+worksWith	Works, {0} indexers: {1}	Funktioniert, {0} Indexer: {1}
+yes	Yes	Ja
+zipLink	Copy ZIP link	ZIP-Link kopieren

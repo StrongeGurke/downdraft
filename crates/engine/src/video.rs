@@ -7,7 +7,7 @@ use crate::{
     net::Router,
     process, Error, Result,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
@@ -21,18 +21,22 @@ use url::Url;
 /// Sites change all the time, so an old version soon stops working.
 const UPDATE_EVERY: Duration = Duration::from_secs(4 * 86_400);
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Found {
     pub title: String,
     pub size: Option<u64>,
     /// Available heights in pixels, best first.
     pub heights: Vec<u32>,
+    pub author: String,
+    pub duration: Option<u64>,
+    pub published: String,
+    pub description: String,
     /// Videos of a playlist instead of a single one.
     pub entries: Vec<Entry>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
     pub url: String,
     pub title: String,
@@ -139,7 +143,20 @@ fn parse(v: &Value) -> Result<Found> {
     heights.dedup();
     let size = |f: &Value| f["filesize"].as_u64().or(f["filesize_approx"].as_f64().map(|n| n as u64));
     let parts = v["requested_formats"].as_array().map(|l| l.iter().filter_map(size).sum::<u64>());
-    Ok(Found { title: title(v), size: parts.filter(|&s| s > 0).or(size(v)), heights, entries: Vec::new() })
+    Ok(Found {
+        title: title(v),
+        size: parts.filter(|&s| s > 0).or(size(v)),
+        heights,
+        author: short(v["uploader"].as_str().or(v["channel"].as_str()), 120),
+        duration: v["duration"].as_f64().map(|d| d as u64),
+        published: short(v["upload_date"].as_str(), 8),
+        description: short(v["description"].as_str(), 600),
+        entries: Vec::new(),
+    })
+}
+
+fn short(text: Option<&str>, n: usize) -> String {
+    text.unwrap_or("").chars().filter(|c| !c.is_control() || *c == '\n').take(n).collect()
 }
 
 /// Which streams to load and what to make of them.
@@ -208,6 +225,8 @@ pub async fn run(ctx: &Ctx, item: &Item) -> Result<PathBuf> {
         "download:DD|%(info.format_id)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s",
     ]);
     c.args(["--progress-template", "postprocess:DP|"]);
+    // The page is read anyway, so its details cost no further request.
+    c.args(["--print", "before_dl:DI|%(.{uploader,channel,duration,upload_date,description})j", "--no-simulate"]);
     c.args(["--concurrent-fragments", &ctx.connections.clamp(1, 16).to_string(), "--retries", &ctx.retries.to_string()]);
     let limit = ctx.live.allowance();
     if limit > 0 {
@@ -227,7 +246,14 @@ pub async fn run(ctx: &Ctx, item: &Item) -> Result<PathBuf> {
     let mut meter = Meter::default();
     let light = ctx.clone_light();
     while let Ok(Some(line)) = ctx.cancellable(lines.next_line()).await? {
-        if line.starts_with("DP|") {
+        if let Some(info) = line.strip_prefix("DI|") {
+            if let Ok(f) = serde_json::from_str::<Value>(info).map_err(drop).and_then(|v| parse(&v).map_err(drop)) {
+                ctx.engine()?.update_item(item.id, |i| {
+                    (i.info.author, i.info.duration, i.info.published, i.info.description) =
+                        (f.author, f.duration, f.published, f.description);
+                });
+            }
+        } else if line.starts_with("DP|") {
             ctx.live.set_stage(Stage::Converting);
         } else if let Some(rest) = line.strip_prefix("DD|") {
             ctx.live.set_stage(Stage::Transfer);
