@@ -534,3 +534,26 @@ async fn cached_only_stops_when_the_check_fails() {
         assert!(!log.is_empty() && log.iter().all(|l| l.contains("checkcached")), "{account}: {log:?}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn services_are_not_contacted_past_a_missing_route() {
+    let (base, log) = picky(true).await;
+    let d = tempfile::tempdir().unwrap();
+    let e = engine(d.path(), &base);
+    let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut s = e.settings();
+    s.proxy_url = format!("socks5://127.0.0.1:{dead}");
+    s.vpn_interface = "does not exist".into();
+    s.retries = 0;
+    for route in [Route::Proxy, Route::Vpn, Route::Tor] {
+        (s.route, s.p2p_route) = (route, route);
+        e.set_settings(s.clone()).unwrap();
+        // The mock is reachable directly, so a fallback would show in its log.
+        let checked = e.availability(MAGNET, None).await;
+        assert!(!matches!(&checked, Ok(l) if l.iter().any(|a| a.state == CacheState::Cached)), "{route:?}");
+        let new = NewDownload { url: MAGNET.into(), account: Some("t".into()), keep: true, ..Default::default() };
+        let id = e.add(vec![new], true).unwrap()[0];
+        until(&e, "the failure", |i| i.iter().any(|x| x.id == id && x.status == Status::Failed)).await;
+    }
+    assert!(log.lock().unwrap().is_empty(), "{:?}", log.lock().unwrap());
+}
