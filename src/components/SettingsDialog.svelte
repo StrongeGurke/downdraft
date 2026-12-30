@@ -1,7 +1,6 @@
 <script lang="ts">
   import { untrack, type Component } from "svelte";
   import { t } from "../lib/i18n.svelte";
-  import { slideIn } from "../lib/motion";
   import { store } from "../lib/store.svelte";
   import Dialog from "./Dialog.svelte";
   import Icon from "./Icon.svelte";
@@ -15,6 +14,7 @@
   import Privacy from "./settings/Privacy.svelte";
   import Storage from "./settings/Storage.svelte";
   import Transfers from "./settings/Transfers.svelte";
+  import Videos from "./settings/Videos.svelte";
   import Types from "./settings/Types.svelte";
 
   let { initial = "general" }: { initial?: string } = $props();
@@ -22,6 +22,7 @@
     ["general", "gear", General],
     ["look", "palette", Look],
     ["transfers", "gauge", Transfers],
+    ["videos", "clapperboard", Videos],
     ["types", "file", Types],
     ["privacy", "shield-check", Privacy],
     ["network", "globe", Network],
@@ -31,11 +32,12 @@
     ["browser", "puzzle", Browser],
     ["about", "info", About],
   ] as const satisfies readonly (readonly [string, string, Component])[];
+  const COLORS_: Record<string, number> = { general: 285, look: 350, transfers: 155, videos: 20, types: 65, privacy: 195, network: 245, p2p: 155, clouds: 230, storage: 85, browser: 45, about: 300 };
   let tab = $state(untrack(() => Math.max(0, pages.findIndex((p) => p[0] === initial))));
-  let forward = $state(true);
   const Page = $derived(pages[tab][2]);
+  let page = $state<HTMLElement>();
   function go(i: number) {
-    forward = i > tab;
+    if (page) page.scrollTop = 0;
     tab = i;
   }
   function key(e: KeyboardEvent) {
@@ -50,12 +52,11 @@
 <Dialog title={t("settings")} width={780} onclose={() => (store.dialog = null)}>
   <div class="frame">
     <div class="tabs" role="tablist" aria-orientation="vertical" tabindex="-1" onkeydown={key}>
-      <span class="marker" style:transform="translateY({tab * 36}px)"></span>
       {#each pages as [id, icon], i (id)}
-        <button type="button" class="entry" role="tab" tabindex={tab === i ? 0 : -1} aria-selected={tab === i} onclick={() => go(i)}><Icon name={icon} /><span>{t(id)}</span></button>
+        <button type="button" class="entry" style:--c={COLORS_[id]} role="tab" tabindex={tab === i ? 0 : -1} aria-selected={tab === i} onclick={() => go(i)}><Icon name={icon} /><span>{t(id)}</span></button>
       {/each}
     </div>
-    {#key tab}<div class="page" role="tabpanel" aria-label={t(pages[tab][0])} in:slideIn={{ x: forward ? 26 : -26 }}><Page /></div>{/key}
+    <div class="page" role="tabpanel" aria-label={t(pages[tab][0])} bind:this={page}><Page /></div>
   </div>
 </Dialog>
 
@@ -64,7 +65,7 @@
     display: grid;
     grid-template-columns: 184px 1fr;
     gap: 26px;
-    height: min(500px, calc(100vh - 170px));
+    height: min(540px, calc(100vh - 170px));
   }
   .tabs {
     position: relative;
@@ -73,14 +74,6 @@
     gap: 2px;
     margin-left: -10px;
     overflow-y: auto;
-  }
-  .marker {
-    position: absolute;
-    inset: 0 0 auto;
-    height: 34px;
-    border-radius: 8px;
-    background: var(--a-soft);
-    transition: transform 0.5s var(--spring);
   }
   .entry {
     position: relative;
@@ -97,7 +90,6 @@
     line-height: 1;
     text-align: left;
     white-space: nowrap;
-    transition: color 0.15s;
   }
   .entry:hover {
     color: var(--text);
@@ -106,8 +98,11 @@
     color: var(--text);
     font-weight: 640;
   }
-  [aria-selected="true"] > :global(svg) {
-    color: var(--a);
+  [aria-selected="true"] {
+    background: var(--a-soft);
+  }
+  .entry > :global(svg) {
+    color: oklch(var(--al) var(--ac) var(--c));
   }
   .page {
     display: grid;
@@ -115,7 +110,8 @@
     gap: 14px;
     min-width: 0;
     padding: 3px 12px 3px 3px;
-    overflow: hidden auto;
+    overflow: hidden scroll;
+    contain: strict;
   }
   .page :global(h3) {
     margin-top: 6px;

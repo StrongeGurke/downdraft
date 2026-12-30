@@ -21,15 +21,15 @@ const settings: Settings = {
   })),
   maxActive: 4, connections: 8, retries: 6, limitEnabled: false, speedLimit: 5 * MB, userAgent: "Mozilla/5.0 Downdraft",
   route: "direct", p2pRoute: "vpn", useSystemProxy: true, proxyUrl: "", vpnInterface: "",
-  torrent: { dht: true, upload: true, uploadLimit: 0, peers: 80 },
+  torrent: { dht: true, upload: true, uploadLimit: 0, peers: 80, seed: { mode: "ratio", ratio: 1.5, hours: 24 }, seedSites: [{ host: "tracker.example.org", rule: { mode: "always", ratio: 1, hours: 24 } }], maxSeeding: 5 },
   usenet: { servers: [{ id: "n1", host: "news.example.org", port: 563, tls: true, username: "reader", connections: 20, backup: false, enabled: true }], repair: true, extract: true, cleanup: true },
   accounts: [{ id: "a1", provider: "torbox", name: "", links: false }, { id: "a2", provider: "realdebrid", name: "", links: true }],
   destinations: [{ id: "d1", name: "Proton Drive", kind: "proton", path: "Downdraft", deleteLocal: false }, { id: "d2", name: "Home server", kind: "webdav", path: "inbox", deleteLocal: false }],
-  scan: "selected",
+  scan: "selected", reputation: "off", video: { quality: "best", container: "mp4", audio: "mp3", subtitles: false, languages: "en.*,de.*", metadata: true }, cloudFirst: "", cloudKeep: false, mascot: true,
   privacy: { httpsOnly: false, sendReferrer: true, stripTracking: true, historyDays: 0, clearOnExit: false, privateNotifications: false, warnRisky: true },
   consent: params.has("fresh") ? { version: 0, at: 0 } : { version: 1, at: 1 },
   watchClipboard: true, notifications: true, closeToTray: true, autostart: false, autoUpdate: true, effects: (params.get("effects") as Settings["effects"]) ?? "full", welcomed: !params.has("fresh"),
-  theme: (params.get("theme") as Settings["theme"]) ?? "dark", accent: params.get("accent") ?? "current", language: (params.get("lang") as Settings["language"]) ?? "en",
+  theme: (params.get("theme") as Settings["theme"]) ?? "dark", accent: params.get("accent") ?? "leaf", language: (params.get("lang") as Settings["language"]) ?? "en",
   browserIntegration: true, confirmBrowser: true,
 };
 const queue = (id: string, name: string, over: Partial<Queue> = {}): Queue => ({
@@ -46,7 +46,7 @@ function item(fileName: string, category: string, totalMb: number, over: Partial
   return {
     id: nextId++, url: `https://downloads.example.org/files/${encodeURIComponent(fileName)}`, referer: null, fileName, dir: "D:\\Downloads",
     category, queue: "main", kind: "http", status, total, downloaded: status === "completed" ? total : 0, resumable: true, segments: [],
-    connections: null, speedLimit: 0, checksum: null, error: null, route: null, account: null, keep: false, upload: null, files: [], uploaded: 0, scan: null, moved: false, incognito: false, stage: "transfer", addedAt: Date.now() - nextId * 47 * 60_000,
+    connections: null, speedLimit: 0, checksum: null, error: null, route: null, account: null, keep: false, upload: null, files: [], uploaded: 0, scan: null, report: null, seeding: false, video: null, moved: false, incognito: false, stage: "transfer", addedAt: Date.now() - nextId * 47 * 60_000,
     completedAt: status === "completed" ? Date.now() - nextId * 46 * 60_000 : null, ...over,
   };
 }
@@ -72,6 +72,8 @@ let items: Item[] = [
   item("satellite-composite.tiff", "image", 246, { upload: "d1", moved: true }),
   item("sensor-log-2025-11.csv", "data", 38.4),
   item("arch-linux-2025.12.01", "disk", 1210, { kind: "remote", keep: true, account: "a1" }),
+  item("fedora-workstation-44.iso", "disk", 2300, { kind: "torrent", seeding: true, uploaded: 1700 * MB }),
+  item("Big Buck Bunny.mp4", "video", 340, { kind: "video" }),
 ];
 items.forEach((i, n) => {
   if (i.status === "active" && i.kind !== "usenet") i.segments = split(i.total!, n === 0 ? 14 : 8, n);
@@ -83,6 +85,7 @@ const speeds = new Map<number, number>();
 setInterval(() => {
   const active = items.filter((i) => i.status === "active");
   if (!active.length) return;
+  engine("seeds", items.filter((i) => i.seeding).map((i) => ({ id: i.id, speed: 0.4 * MB, uploaded: (i.uploaded += 0.1 * MB), peers: 7 })));
   const time = performance.now() / 1000;
   engine("progress", active.map((i): Progress => {
     const rest = { uploadSpeed: i.kind === "torrent" ? 1.3 * MB : 0, uploaded: i.uploaded, percent: null, files: i.files.map((f, n) => (n ? f.size : i.downloaded)), stage: i.stage };
@@ -117,13 +120,16 @@ const components: Component[] = [
   { id: "7zip", name: "7-Zip", version: "25.01", publisher: "Igor Pavlov", license: "LGPL-2.1", url: "", size: 1.6 * MB, installed: true, external: true },
   { id: "rclone", name: "rclone", version: "1.72.1", publisher: "rclone.org", license: "MIT", url: "", size: 27 * MB, installed: true, external: false },
   { id: "proton", name: "Proton Drive CLI", version: "1.0.0", publisher: "Proton AG", license: "GPL-3.0", url: "", size: 48 * MB, installed: false, external: false },
+  { id: "yt-dlp", name: "yt-dlp", version: "2026.12.12", publisher: "yt-dlp", license: "Unlicense", url: "", size: 23 * MB, installed: params.has("video"), external: false },
+  { id: "ffmpeg", name: "FFmpeg", version: "9.1", publisher: "Gyan Doshi, FFmpeg", license: "GPL-3.0", url: "", size: 114 * MB, installed: params.has("video"), external: false },
+  { id: "deno", name: "Deno", version: "2.9.10", publisher: "Deno Land", license: "MIT", url: "", size: 42 * MB, installed: params.has("video"), external: false },
 ];
 
 const commands: Record<string, (a: never) => unknown> = {
   load: (): Loaded => ({
     items, queues, settings, version: "0.2.0", secrets: ["account:a1", "news:n1"], consentVersion: 1, hasScanner: true,
     providers: ["TorBox", "Real-Debrid", "AllDebrid", "Premiumize.me", "Debrid-Link", "Offcloud", "Deepbrid", "put.io", "1fichier"].map((name) => ({
-      id: name.toLowerCase().replace(/\W|me$/g, ""), name, keyUrl: "https://example.org", torrents: name !== "1fichier", usenet: name === "TorBox", links: name !== "TorBox", web: name === "TorBox", library: name !== "1fichier", airlock: name === "TorBox", signIn: name === "TorBox",
+      id: name.toLowerCase().replace(/\W|me$/g, ""), name, keyUrl: "https://example.org", torrents: name !== "1fichier", usenet: name === "TorBox", links: name !== "TorBox", web: name === "TorBox", library: name !== "1fichier", airlock: name === "TorBox", signIn: name === "TorBox", manage: name === "TorBox",
     })),
     services: [
       { id: "proton", name: "Proton Drive", fields: [] },
@@ -138,11 +144,15 @@ const commands: Record<string, (a: never) => unknown> = {
     if (download.source || download.url.startsWith("magnet:")) {
       if (!settings.consent.version) throw { code: "consent", message: "" };
       const list = ["disc-1.iso", "disc-2.iso", "docs/README.txt", "docs/SHA256SUMS"].map((path, i) => ({ path, size: i < 2 ? 700 * MB : 4096, done: 0, selected: true }));
-      return { fileName: "Example Linux 12", total: 1400 * MB, resumable: true, kind: "torrent", category: "torrent", dir: "D:\\Downloads", duplicate: null, files: list, source: null };
+      return { fileName: "Example Linux 12", total: 1400 * MB, resumable: true, kind: "torrent", category: "torrent", dir: "D:\\Downloads", duplicate: null, files: list, source: null, page: false, video: null };
     }
     if (download.url.includes("404")) throw { code: "expired", message: "HTTP 404" };
+    if (download.url.includes("watch"))
+      return params.has("video")
+        ? { fileName: "Big Buck Bunny", total: 340 * MB, resumable: true, kind: "video", category: "video", dir: "D:\\Downloads", duplicate: null, files: [], source: null, page: true, video: { title: "Big Buck Bunny", size: 340 * MB, heights: [2160, 1080, 720], entries: [] } }
+        : { fileName: "watch", total: null, resumable: false, kind: "http", category: "other", dir: "D:\\Downloads", duplicate: null, files: [], source: null, page: true, video: null };
     const fileName = decodeURIComponent(new URL(download.url).pathname.split("/").pop() || "download");
-    return { fileName, total: 734 * MB, resumable: true, kind: "http", category: "archive", dir: "D:\\Downloads", duplicate: null, files: [], source: null };
+    return { fileName, total: 734 * MB, resumable: true, kind: "http", category: "archive", dir: "D:\\Downloads", duplicate: null, files: [], source: null, page: false, video: null };
   },
   expand: ({ text }: { text: string }) => text.split(/\s+/).filter((u) => /^(https?:\/\/.|magnet:)/.test(u)),
   add: ({ downloads, start }: { downloads: NewDownload[]; start: boolean }) =>
@@ -204,16 +214,19 @@ const commands: Record<string, (a: never) => unknown> = {
     return components;
   },
   remove_component: ({ id }: { id: string }) => components.map((c) => (c.id === id ? Object.assign(c, { installed: false }) : c)),
-  account_info: async () => (await wait(600), { user: "", plan: "Pro", expires: "2026-08-01T00:00:00Z" }),
+  account_info: async () => (await wait(600), { user: "", downloaded: 0, airlocked: 0, plan: "Pro", expires: "2026-08-01T00:00:00Z" }),
   library: async () => {
     await wait(400);
     return [
-      { id: "1", name: "Example Linux 12 (all editions)", size: 9400 * MB, progress: 1, speed: 0, ready: true, failed: false, airlocked: true, files: [] },
-      { id: "2", name: "Public domain film collection", size: 21800 * MB, progress: 0.43, speed: 61 * MB, ready: false, failed: false, airlocked: false, files: [] },
-      { id: "3", name: "open-data-climate-1950-2025", size: 3100 * MB, progress: 1, speed: 0, ready: true, failed: false, airlocked: false, files: [] },
+      { id: "torrents/1", queued: false, tags: ["linux"], state: "cached", name: "Example Linux 12 (all editions)", size: 9400 * MB, progress: 1, speed: 0, ready: true, failed: false, airlocked: true, files: [{ path: "Example/intro.mp4", size: 90 * MB, reference: "torrents/1/0" }, { path: "Example/disc.iso", size: 9310 * MB, reference: "torrents/1/1" }] },
+      { id: "torrents/2", queued: false, tags: [], state: "downloading", name: "Public domain film collection", size: 21800 * MB, progress: 0.43, speed: 61 * MB, ready: false, failed: false, airlocked: false, files: [] },
+      { id: "webdl/3", queued: false, tags: [], state: "completed", name: "open-data-climate-1950-2025", size: 3100 * MB, progress: 1, speed: 0, ready: true, failed: false, airlocked: false, files: [] },
     ];
   },
   fetch_from_library: () => 1,
+  is_cached: () => true,
+  feeds: () => [{ id: "1", name: "Linux releases", url: "https://example.org/rss", kind: "torrent", minutes: 60, paused: false }],
+  stream: async () => { await wait(500); throw { code: "network", message: "" }; },
   start_sign_in: () => ({ code: "K7QF-29", url: "https://example.org", deviceCode: "x", interval: 5 }),
   finish_sign_in: () => false,
   open_file: ({ id, confirmed }: { id: number; confirmed: boolean }) => (items.find((i) => i.id === id)?.category === "program" && !confirmed ? "program" : null),

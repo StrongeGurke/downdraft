@@ -8,7 +8,6 @@
 <script lang="ts">
   import { api } from "../lib/api";
   import { t } from "../lib/i18n.svelte";
-  import { pop } from "../lib/motion";
   import { queueName, store } from "../lib/store.svelte";
 
   let el = $state<HTMLElement>();
@@ -37,6 +36,8 @@
         ...entry(running, t("pause"), () => api.pause(ids)),
         ...entry(halted, t("resume"), () => api.resume(ids)),
         ...entry(true, t("restart"), () => api.restart(ids)),
+        ...entry(rows.some((r) => r.seeding), t("seedStop"), () => api.setSeeding(rows.filter((r) => r.seeding).map((r) => r.id), false)),
+        ...entry(finished && rows.every((r) => r.kind === "torrent" && !r.seeding), t("seedStart"), () => api.setSeeding(ids, true)),
       ],
       [
         ...entry(open, t("prioritize"), () => api.prioritize(ids)),
@@ -77,7 +78,6 @@
 {#if menu.open && store.selected.length}
   <div
     class="menu"
-    transition:pop={{ from: 0.94, y: -8 }}
     bind:this={el}
     bind:offsetHeight={height}
     bind:offsetWidth={width}

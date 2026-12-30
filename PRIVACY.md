@@ -17,7 +17,11 @@ the list after some days or on exit, and private downloads never stay in it.
 | Every 12 hours | GitHub, to look for a new version | Settings, General, Update automatically |
 | You add a cloud account or storage | that provider, with your key | remove the account |
 | You press **Test** for a connection | `check.torproject.org`, which answers with your visible address | – |
-| You install a helper program | its publisher (The Tor Project, 7-Zip on GitHub, rclone, Proton) | – |
+| You load a video from a page | that site, through yt-dlp | – |
+| Every few days, if you use yt-dlp | GitHub, to update yt-dlp | uninstall yt-dlp |
+| You use VirusTotal | VirusTotal (Google), with your key and the checksum of the file | Settings, Privacy & safety |
+| You share a finished torrent | its trackers and other participants | Settings, Torrent & Usenet |
+| You install a helper program | its publisher (The Tor Project, rclone, Proton; 7-Zip, yt-dlp, FFmpeg and Deno on GitHub) | – |
 
 Everyone you connect to sees your IP address, or that of your VPN, proxy or Tor. The privacy policies of those services apply.
 The window is drawn by Microsoft's WebView2 runtime, which is part of Windows and has settings of its own.
@@ -29,6 +33,13 @@ direct connection.
 
 Files are checked by Microsoft Defender on your PC. Depending on your Windows settings, Defender itself may send samples to
 Microsoft.
+
+With a key of your own you can also ask VirusTotal. Normally only the SHA-256 checksum is sent. If you turn on uploading, unknown files
+up to 32 MB are sent as well, without their name, and VirusTotal shares them with its partners. Private downloads are never checked there.
+
+## Playing from the cloud
+
+The player in the app only talks to Downdraft on your PC, which fetches the data along your chosen route. Nothing is saved.
 
 ## Browser extension
 

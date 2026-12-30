@@ -25,7 +25,6 @@
     margin: 0;
     border-radius: 99px;
     background: var(--track);
-    transition: background 0.2s;
   }
   input::after {
     content: "";
@@ -36,8 +35,6 @@
     height: 16px;
     border-radius: 99px;
     background: var(--text);
-    transform-origin: left;
-    transition: transform 0.5s var(--spring), background 0.2s;
   }
   small {
     display: block;

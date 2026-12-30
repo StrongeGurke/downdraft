@@ -2,6 +2,7 @@
   import { t } from "../../lib/i18n.svelte";
   import { int, store } from "../../lib/store.svelte";
   import type { Settings } from "../../lib/types";
+  import Reputation from "../Reputation.svelte";
   import Toggle from "../Toggle.svelte";
   const s = $derived(store.settings);
   const p = $derived(s.privacy);
@@ -16,6 +17,8 @@
 </label>
 <p class={store.hasScanner ? "hint" : "bad"}>{t(store.hasScanner ? "scanHint" : "scanMissing")}</p>
 <Toggle label={t("warnRisky")} hint={t("warnRiskyHint")} checked={p.warnRisky} onchange={(warnRisky) => set({ warnRisky })} />
+<h3>VirusTotal</h3>
+<Reputation />
 <h3>{t("privacyTitle")}</h3>
 <Toggle label={t("httpsOnly")} hint={t("httpsOnlyHint")} checked={p.httpsOnly} onchange={(httpsOnly) => set({ httpsOnly })} />
 <Toggle label={t("stripTracking")} hint={t("stripTrackingHint")} checked={p.stripTracking} onchange={(stripTracking) => set({ stripTracking })} />

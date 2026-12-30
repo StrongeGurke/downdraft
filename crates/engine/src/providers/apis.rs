@@ -1,7 +1,10 @@
 //! The individual services, written from their public documentation.
 
-use super::{AccountInfo, Api, Body, Direct, Order, Remote, RemoteFile, SignIn};
-use crate::{model::SourceKind, Error, Result};
+use super::{AccountInfo, Api, Body, Direct, Feed, Order, Playable, Remote, RemoteFile, SignIn};
+use crate::{
+    model::{SeedMode, SourceKind},
+    Error, Result, StreamWish,
+};
 use serde_json::{json, Value};
 use url::Url;
 
@@ -83,6 +86,7 @@ impl Api {
             user: text(user),
             plan: plan.into(),
             expires: text(expires),
+            ..AccountInfo::default()
         };
         let premium = |yes: bool| if yes { "Premium" } else { "Free" };
         Ok(match self.provider.id {
@@ -90,7 +94,12 @@ impl Api {
                 let v = self.get(format!("{TORBOX}/user/me")).await?;
                 let d = &v["data"];
                 let plan = ["Free", "Essential", "Pro", "Standard"].get(size(&d["plan"]) as usize).copied().unwrap_or("");
-                info(&d["email"], plan, &d["premium_expires_at"])
+                let mut a = info(&d["email"], plan, &d["premium_expires_at"]);
+                if let Ok(v) = self.get(format!("{TORBOX}/user/stats?general=true&bandwidth=false")).await {
+                    let g = &v["data"]["general"];
+                    (a.downloaded, a.airlocked) = (size(&g["total_downloaded"]), size(&g["airlocked_downloads"]));
+                }
+                a
             }
             "realdebrid" => {
                 let v = self.get(format!("{REAL}/user")).await?;
@@ -134,7 +143,7 @@ impl Api {
     }
 
     /// Hands something over and returns its id there.
-    pub async fn submit(&self, order: Order, password: &str) -> Result<String> {
+    pub async fn submit(&self, order: Order, password: &str, seed: SeedMode) -> Result<String> {
         let password = password.to_owned();
         match (self.provider.id, order) {
             ("torbox", order) => {
@@ -148,6 +157,16 @@ impl Api {
                         ("webdl/createwebdownload", "webdownload_id", vec![("link", l), ("password", password)], None)
                     }
                 };
+                let mut fields = fields;
+                if path.starts_with("torrents") {
+                    // Their numbers for automatic, always and never.
+                    let seed = match seed {
+                        SeedMode::Always => "2",
+                        SeedMode::Never => "3",
+                        _ => "1",
+                    };
+                    fields.push(("seed", seed.into()));
+                }
                 let fields = fields.into_iter().filter(|f| !f.1.is_empty()).collect();
                 let body = match file {
                     Some((name, data)) => Body::Upload(fields, "file", name, data),
@@ -407,10 +426,10 @@ impl Api {
                     "usenet" => "usenet_id",
                     _ => "web_id",
                 };
+                let what = if file == "zip" { "zip_link=true".to_owned() } else { format!("file_id={}", enc(file)) };
                 // The key has to be part of this address, so it is only ever
                 // built here and never stored.
-                let url =
-                    format!("{TORBOX}/{kind}/requestdl?token={}&{param}={}&file_id={}", enc(self.key.trim()), enc(id), enc(file));
+                let url = format!("{TORBOX}/{kind}/requestdl?token={}&{param}={}&{what}", enc(self.key.trim()), enc(id));
                 direct(&self.get(url).await?["data"], none)
             }
             "realdebrid" | "alldebrid" | "deepbrid" => self.unlock(reference, "").await,
@@ -538,6 +557,16 @@ impl Api {
                     let v = self.get(format!("{TORBOX}/{kind}/mylist?bypass_cache=true")).await?;
                     out.extend(list(&v["data"]).iter().map(|e| torbox(kind, e)));
                 }
+                for kind in ["torrent", "usenet", "webdl"] {
+                    // Not every plan has a queue.
+                    let Ok(v) = self.get(format!("{TORBOX}/queued/getqueued?bypass_cache=true&type={kind}")).await else { break };
+                    out.extend(list(&v["data"]).iter().map(|e| Remote {
+                        id: format!("queued/{}", text(&e["id"])),
+                        name: e["name_override"].as_str().unwrap_or(e["name"].as_str().unwrap_or("")).into(),
+                        queued: true,
+                        ..Remote::default()
+                    }));
+                }
                 out
             }
             "realdebrid" => list(&self.get(format!("{REAL}/torrents?limit=100")).await?).iter().map(real).collect(),
@@ -572,6 +601,7 @@ impl Api {
             "torbox" => {
                 let (kind, id, _) = parts(id);
                 let (path, key) = match kind {
+                    "queued" => ("queued/controlqueued", "queued_id"),
                     "torrents" => ("torrents/controltorrent", "torrent_id"),
                     "usenet" => ("usenet/controlusenetdownload", "usenet_id"),
                     _ => ("webdl/controlwebdownload", "webdl_id"),
@@ -596,6 +626,19 @@ impl Api {
 
     /// Moves an entry to permanent storage and makes sure it arrived there.
     pub async fn airlock(&self, id: &str) -> Result<()> {
+        if self.status(id).await?.airlocked {
+            return Ok(());
+        }
+        self.edit(id, None, None, Some(true)).await?;
+        if self.status(id).await?.airlocked {
+            Ok(())
+        } else {
+            Err(Error::Provider("TorBox: AirLock could not be turned on".into()))
+        }
+    }
+
+    /// Changes the name, the tags or whether an entry is kept permanently.
+    pub async fn edit(&self, id: &str, name: Option<&str>, tags: Option<&[String]>, airlocked: Option<bool>) -> Result<()> {
         if self.provider.id != "torbox" {
             return unsupported();
         }
@@ -603,23 +646,128 @@ impl Api {
         let n: u64 = number.parse().map_err(|_| unexpected())?;
         let v = self.get(format!("{TORBOX}/{kind}/mylist?bypass_cache=true&id={n}")).await?;
         let e = if v["data"].is_array() { &v["data"][0] } else { &v["data"] };
-        if e["airlocked"] == true {
-            return Ok(());
-        }
         let (path, key) = match kind {
             "torrents" => ("torrents/edittorrent", "torrent_id"),
             "usenet" => ("usenet/editusenetdownload", "usenet_download_id"),
             _ => ("webdl/editwebdownload", "webdl_id"),
         };
         // The call replaces all of these fields, so send the current values.
-        let tags = if e["tags"].is_array() { e["tags"].clone() } else { json!([]) };
-        let hashes = if e["alternative_hashes"].is_array() { e["alternative_hashes"].clone() } else { json!([]) };
-        let body = json!({ key: n, "name": e["name"], "tags": tags, "alternative_hashes": hashes, "airlocked": true });
-        self.call("PUT", &format!("{TORBOX}/{path}"), BEARER, Body::Json(body)).await?;
-        if self.status(id).await?.airlocked {
-            Ok(())
-        } else {
-            Err(Error::Provider("TorBox: AirLock could not be turned on".into()))
+        let keep = |v: &Value| if v.is_array() { v.clone() } else { json!([]) };
+        let body = json!({
+            key: n,
+            "name": name.map_or(e["name"].clone(), Value::from),
+            "tags": tags.map_or(keep(&e["tags"]), |t| json!(t)),
+            "alternative_hashes": keep(&e["alternative_hashes"]),
+            "airlocked": airlocked.unwrap_or(e["airlocked"] == true),
+        });
+        self.call("PUT", &format!("{TORBOX}/{path}"), BEARER, Body::Json(body)).await.map(drop)
+    }
+
+    /// `reannounce` and `resume` for torrents, `start` for the queue.
+    pub async fn control(&self, id: &str, operation: &str) -> Result<()> {
+        let (kind, number, _) = parts(id);
+        let n: u64 = number.parse().map_err(|_| unexpected())?;
+        let (path, key) = match (self.provider.id, kind, operation) {
+            ("torbox", "torrents", "reannounce" | "resume") => ("torrents/controltorrent", "torrent_id"),
+            ("torbox", "queued", "start") => ("queued/controlqueued", "queued_id"),
+            _ => return unsupported(),
+        };
+        let body = Body::Json(json!({ key: n, "operation": operation }));
+        self.call("POST", &format!("{TORBOX}/{path}"), BEARER, body).await.map(drop)
+    }
+
+    pub async fn magnet(&self, id: &str) -> Result<String> {
+        let ("torbox", ("torrents", n, _)) = (self.provider.id, parts(id)) else { return unsupported() };
+        let v = self.get(format!("{TORBOX}/torrents/exportdata?torrent_id={}&type=magnet", enc(n))).await?;
+        v["data"].as_str().filter(|m| m.starts_with("magnet:")).map(str::to_owned).ok_or_else(unexpected)
+    }
+
+    /// Whether the service has a torrent already, so that it is there at once.
+    pub async fn cached(&self, hash: &str) -> Result<bool> {
+        if self.provider.id != "torbox" {
+            return unsupported();
+        }
+        let v = self.get(format!("{TORBOX}/torrents/checkcached?format=object&hash={}", enc(hash))).await?;
+        Ok(v["data"].as_object().is_some_and(|o| !o.is_empty()))
+    }
+
+    // ---- feeds ----------------------------------------------------------------
+
+    pub async fn feeds(&self) -> Result<Vec<Feed>> {
+        if self.provider.id != "torbox" {
+            return unsupported();
+        }
+        let v = self.get(format!("{TORBOX}/rss/getfeeds")).await?;
+        let feed = |f: &Value| Feed {
+            id: text(&f["id"]),
+            name: text(&f["name"]),
+            url: text(&f["url"]),
+            kind: text(&f["type"]),
+            minutes: size(&f["scan_interval"]),
+            paused: ["status", "state"].iter().any(|k| f[*k].as_str().is_some_and(|s| s.eq_ignore_ascii_case("paused"))),
+        };
+        Ok(list(&v["data"]).iter().map(feed).collect())
+    }
+
+    pub async fn add_feed(&self, f: &Feed) -> Result<()> {
+        let ("torbox", Ok(url)) = (self.provider.id, crate::http::parse_url(&f.url)) else { return Err(Error::InvalidUrl) };
+        let body = json!({ "url": url.as_str(), "name": f.name, "rss_type": f.kind, "scan_interval": f.minutes.max(10) });
+        self.call("POST", &format!("{TORBOX}/rss/addrss"), BEARER, Body::Json(body)).await.map(drop)
+    }
+
+    pub async fn control_feed(&self, id: &str, operation: &str) -> Result<()> {
+        if self.provider.id != "torbox" || !["update", "delete", "pause", "resume"].contains(&operation) {
+            return unsupported();
+        }
+        let n: u64 = id.parse().map_err(|_| unexpected())?;
+        let body = Body::Json(json!({ "rss_feed_id": n, "operation": operation }));
+        self.call("POST", &format!("{TORBOX}/rss/controlrss"), BEARER, body).await.map(drop)
+    }
+
+    // ---- playing --------------------------------------------------------------
+
+    /// A version of a video that plays while it loads, converted by the
+    /// service if it can do that.
+    pub async fn play(&self, reference: &str, wish: &StreamWish) -> Result<Playable> {
+        let plain = |url| Playable { url, audios: Vec::new(), subtitles: Vec::new() };
+        if wish.original {
+            return self.link(reference).await.map(|d| plain(d.url));
+        }
+        match self.provider.id {
+            "torbox" => {
+                let (kind, id, file) = parts(reference);
+                let kind = match kind {
+                    "torrents" => "torrent",
+                    "usenet" => "usenet",
+                    _ => "webdownload",
+                };
+                let index = |n: Option<u32>| n.map_or("null".to_owned(), |n| n.to_string());
+                let url = format!(
+                    "{TORBOX}/stream/createstream?id={}&file_id={}&type={kind}&chosen_subtitle_index={}&chosen_audio_index={}&chosen_resolution_index={}&scrobbling_enabled=false",
+                    enc(id), enc(file), index(wish.subtitle), wish.audio.unwrap_or(0), index(wish.quality),
+                );
+                let v = self.get(url).await?;
+                let label = |t: &Value| {
+                    let l = [&t["title"], &t["language_full"], &t["language"], &t["codec"]];
+                    l.iter().find_map(|v| v.as_str().filter(|s| !s.is_empty())).unwrap_or("?").chars().take(60).collect()
+                };
+                let m = &v["data"]["metadata"];
+                Ok(Playable {
+                    url: direct(&v["data"]["hls_url"], &Value::Null)?.url,
+                    audios: list(&m["audios"]).iter().map(label).collect(),
+                    subtitles: list(&m["subtitles"]).iter().map(label).collect(),
+                })
+            }
+            "realdebrid" => {
+                let v = self.post(format!("{REAL}/unrestrict/link"), vec![("link", reference.into())]).await?;
+                let t = self.get(format!("{REAL}/streaming/transcode/{}", enc(&text(&v["id"])))).await?;
+                direct(&t["apple"]["full"], &Value::Null).map(|d| plain(d.url))
+            }
+            "premiumize" => {
+                let v = self.get(format!("{PREMIUMIZE}/item/details?id={}", enc(parts(reference).1))).await?;
+                direct(&v["stream_link"], &Value::Null).map(|d| plain(d.url))
+            }
+            _ => self.link(reference).await.map(|d| plain(d.url)),
         }
     }
 
@@ -683,6 +831,9 @@ fn torbox(kind: &str, e: &Value) -> Remote {
         ready,
         failed: !ready && (state.starts_with("failed") || state.starts_with("error")),
         airlocked: e["airlocked"] == true,
+        queued: false,
+        tags: list(&e["tags"]).iter().map(text).collect(),
+        state: text(&e["download_state"]).chars().take(60).collect(),
         files: list(&e["files"])
             .iter()
             .map(|f| RemoteFile {
@@ -709,7 +860,6 @@ fn real(v: &Value) -> Remote {
         speed: size(&v["speed"]),
         ready: status == "downloaded",
         failed: matches!(status, "magnet_error" | "error" | "virus" | "dead"),
-        airlocked: false,
         files: links
             .iter()
             .enumerate()
@@ -719,6 +869,7 @@ fn real(v: &Value) -> Remote {
                 reference: text(l),
             })
             .collect(),
+        ..Remote::default()
     }
 }
 

@@ -1,10 +1,10 @@
 <script lang="ts">
   import { api } from "../lib/api";
-  import { date, duration, folder, host, percent, rate, size } from "../lib/format";
+  import { date, decimal, duration, folder, host, percent, rate, size } from "../lib/format";
   import { errorText, t } from "../lib/i18n.svelte";
   import { accountName, queueName, store } from "../lib/store.svelte";
   import Bar from "./Bar.svelte";
-  import Current from "./Current.svelte";
+  import Graph from "./Graph.svelte";
   import Icon from "./Icon.svelte";
 
   const r = $derived(store.selected.at(-1));
@@ -27,6 +27,8 @@
       ...(route !== "direct" ? [[t("route"), t(`route_${route}`)]] : []),
       ...(cloud ? [[t("cloud"), accountName(cloud)]] : []),
       ...(target ? [[t("copyToLabel"), target.name]] : []),
+      ...(r.report ? [["VirusTotal", r.report.flagged ? t("vtSome", r.report.flagged, r.report.total) : t("vtClean", r.report.total)]] : []),
+      ...(r.kind === "torrent" && r.total && r.uploaded ? [[t("ratioLabel"), decimal(r.uploaded / r.total)]] : []),
       ...(r.scan ? [[t("scan"), t(`scan_${r.scan}`)]] : []),
       [t("queue"), queue ? queueName(queue) : "–"],
       [t("source"), r.url ? host(r.url) || t(r.kind) : t(r.kind)],
@@ -47,7 +49,7 @@
         <h2>{r.fileName}</h2>
         <button class="icon" title={t("close")} aria-label={t("close")} onclick={() => (store.details = false)}><Icon name="x" /></button>
       </div>
-      {#if r.status === "active"}<div class="graph"><Current {history} /></div>{/if}
+      {#if r.status === "active"}<div class="graph"><Graph bars={history} theme={store.settings.theme + store.settings.accent} /></div>{/if}
       {#if r.status !== "completed"}<Bar row={r} height={14} />{/if}
       {#if r.error}
         {const fix = $derived(store.remedy(r))}
@@ -56,6 +58,7 @@
       <dl>
         {#each facts as [label, value] (label)}<dt>{label}</dt><dd title={value}>{value}</dd>{/each}
       </dl>
+      {#if r.report}<button class="link" onclick={() => store.run(api.openUrl(`https://www.virustotal.com/gui/file/${r.report!.hash}`))}>{t("vtOpen")}</button>{/if}
       {#if files.length > 1}
         <details>
           <summary>{t("nFiles", files.length)}</summary>
@@ -85,7 +88,6 @@
     overflow: hidden;
     border-left: 0 solid var(--line);
     background: var(--panel);
-    transition: width 0.4s var(--ease);
   }
   .open {
     width: 312px;
@@ -124,8 +126,7 @@
     user-select: text;
   }
   .graph {
-    height: 84px;
-    margin: 0 -16px;
+    height: 72px;
   }
   ul {
     display: grid;
@@ -151,6 +152,7 @@
   dl {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
+    align-items: baseline;
     gap: 7px 14px;
     margin: 0;
   }

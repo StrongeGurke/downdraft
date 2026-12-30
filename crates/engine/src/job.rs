@@ -2,11 +2,11 @@ use crate::{
     archive, bundle, file, hls,
     http::{self, Meta, Range, Spec},
     limiter::Limiter,
-    model::{AfterAction, Id, Item, Kind, Route, ScanState, Settings, Stage},
+    model::{AfterAction, Id, Item, Kind, Report, Route, ScanState, Settings, Stage},
     net::Router,
     providers, scan,
     segments::SegmentTable,
-    storage, torrent, usenet, Engine, Error, Result,
+    storage, torrent, usenet, video, Engine, Error, Result,
 };
 use reqwest::{Client, Response};
 use std::{
@@ -206,6 +206,7 @@ pub struct Outcome {
     /// Missing if everything stays at a provider.
     pub path: Option<PathBuf>,
     pub scan: Option<ScanState>,
+    pub report: Option<Report>,
     /// The local copy was removed after the upload.
     pub moved: bool,
     /// The download is fine, but the copy to the cloud storage failed.
@@ -216,7 +217,7 @@ pub struct Outcome {
 pub async fn run(mut ctx: Ctx, item: Item) -> Result<Outcome> {
     if item.completed_at.is_some() {
         // Only the copy to a cloud storage is missing.
-        let mut out = Outcome { scan: item.scan, ..Outcome::default() };
+        let mut out = Outcome { scan: item.scan, report: item.report.clone(), ..Outcome::default() };
         send(&ctx, item.upload.as_deref(), &item.path(), &mut out).await;
         out.path = Some(item.path());
         return Ok(out);
@@ -225,6 +226,7 @@ pub async fn run(mut ctx: Ctx, item: Item) -> Result<Outcome> {
         Kind::Remote => return providers::run(&ctx, &item).await.map(|()| Outcome::default()),
         Kind::Torrent => torrent::run(&ctx, &item).await?,
         Kind::Usenet => usenet::run(&ctx, &item).await?,
+        Kind::Video => video::run(&ctx, &item).await?,
         Kind::Http | Kind::Hls => {
             let _tor = (ctx.route == Route::Tor).then(|| ctx.net.tor.lease());
             prepare(&mut ctx, &item).await?;
@@ -286,6 +288,9 @@ async fn finish(ctx: &Ctx, item: &Item, part: PathBuf) -> Result<Outcome> {
         if state == ScanState::Threat {
             return Err(Error::Threat);
         }
+        if !item.incognito {
+            out.report = second_opinion(ctx, &part).await?;
+        }
     }
     let path = if part.is_dir() { bundle::finalize(&part)? } else { finalize(&part)? };
     let rule = ctx.settings.category(&category);
@@ -303,6 +308,28 @@ async fn finish(ctx: &Ctx, item: &Item, part: PathBuf) -> Result<Outcome> {
     send(ctx, target, &path, &mut out).await;
     out.path = Some(path);
     Ok(out)
+}
+
+/// Asks VirusTotal, for bundles about the files that could do harm. Without an
+/// answer the download is not held up.
+async fn second_opinion(ctx: &Ctx, part: &Path) -> Result<Option<Report>> {
+    let Some(checker) = ctx.engine()?.checker(ctx.route).await else { return Ok(None) };
+    let mut files = Vec::new();
+    bundle::walk(part, &mut files)?;
+    if part.is_dir() {
+        files.retain(|f| ctx.settings.scans(ctx.settings.category_of(&f.to_string_lossy())));
+        files.sort_by_key(|f| (crate::risk(&f.to_string_lossy()).is_none(), f.metadata().map_or(0, |m| m.len())));
+        files.truncate(3);
+    }
+    let mut worst: Option<Report> = None;
+    for f in files {
+        if let Ok(Some(r)) = ctx.cancellable(checker.check(&f)).await? {
+            if worst.as_ref().is_none_or(|w| r.flagged > w.flagged) {
+                worst = Some(r);
+            }
+        }
+    }
+    Ok(worst)
 }
 
 /// Copies the result to a cloud storage. Trouble there does not undo the

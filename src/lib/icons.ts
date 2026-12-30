@@ -1,6 +1,6 @@
 /** Symbols from Lucide (ISC licence), drawn on a common 24 px grid. */
 const files = import.meta.glob<string>(
-  "/node_modules/lucide-static/icons/{plus,pause,play,folder,x,settings,search,list,arrow-down-to-line,check,triangle-alert,clock,film,music,image,file-text,archive,app-window,file,layers,gauge,pencil,minus,square,book-open,disc-3,captions,type,database,box,magnet,cloud,cloud-download,cloud-upload,shield,shield-check,shield-alert,globe,key-round,hard-drive,palette,info,lock,eye-off,refresh-cw,trash-2,download,puzzle,newspaper,external-link,sliders-horizontal,rotate-cw,route}.svg",
+  "/node_modules/lucide-static/icons/{plus,pause,play,folder,x,settings,search,list,arrow-down-to-line,check,triangle-alert,clock,film,music,image,file-text,archive,app-window,file,layers,gauge,pencil,minus,square,book-open,disc-3,captions,type,database,box,magnet,cloud,cloud-download,cloud-upload,shield,shield-check,shield-alert,globe,key-round,hard-drive,palette,info,lock,eye-off,refresh-cw,trash-2,download,puzzle,newspaper,external-link,upload,clapperboard,rss,tag,copy,ellipsis,chevron-down,chevron-right,sprout,sliders-horizontal,rotate-cw,route}.svg",
   { query: "?raw", import: "default", eager: true },
 );
 

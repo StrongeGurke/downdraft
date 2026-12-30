@@ -80,7 +80,6 @@
   }
   .type {
     border-radius: var(--radius);
-    transition: background 0.2s;
   }
   .open {
     background: color-mix(in oklab, var(--panel), var(--raised) 45%);

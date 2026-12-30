@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { t } from "../lib/i18n.svelte";
-  import { pop } from "../lib/motion";
+  import { emerge } from "../lib/motion";
   import Icon from "./Icon.svelte";
 
   let { title, width = 540, onclose, onsubmit, children, footer }: {
@@ -20,7 +20,7 @@
   });
 </script>
 
-<dialog bind:this={el} transition:pop|global style:width="{width}px" aria-label={title} {onclose} oncancel={(e) => (e.preventDefault(), onclose())}>
+<dialog bind:this={el} transition:emerge|global style:width="{width}px" aria-label={title} {onclose} oncancel={(e) => (e.preventDefault(), onclose())}>
   <form onsubmit={(e) => (e.preventDefault(), onsubmit?.())}>
     <header>
       <h2>{title}</h2>
@@ -34,7 +34,9 @@
 <style>
   dialog {
     max-width: calc(100vw - 40px);
-    max-height: calc(100vh - 60px);
+    max-height: calc(100vh - 72px);
+    margin: auto;
+    inset: 56px 0 14px;
     padding: 0;
     border: 1px solid var(--line);
     border-radius: 14px;
@@ -44,18 +46,12 @@
     overflow: hidden;
   }
   dialog::backdrop {
-    background: oklch(0.13 0.02 222 / 0.5);
-    animation: fade 0.25s;
-  }
-  @keyframes fade {
-    from {
-      opacity: 0;
-    }
+    background: oklch(0.12 0.03 285 / 0.55);
   }
   form {
     display: flex;
     flex-direction: column;
-    max-height: calc(100vh - 62px);
+    max-height: calc(100vh - 74px);
   }
   header {
     display: flex;

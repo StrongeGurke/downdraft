@@ -22,6 +22,8 @@ pub enum Kind {
     Hls,
     Torrent,
     Usenet,
+    /// From a web page, with yt-dlp.
+    Video,
     /// Runs at a cloud provider; only its progress is tracked here.
     Remote,
 }
@@ -81,7 +83,99 @@ pub enum Stage {
     Repairing,
     Extracting,
     Scanning,
+    /// Joining picture and sound or changing the format.
+    Converting,
     Uploading,
+}
+
+/// How long a finished torrent is shared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SeedMode {
+    #[default]
+    Never,
+    /// Until a multiple of its size has been uploaded.
+    Ratio,
+    Time,
+    Always,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SeedRule {
+    pub mode: SeedMode,
+    pub ratio: f32,
+    pub hours: u32,
+}
+
+impl Default for SeedRule {
+    fn default() -> Self {
+        Self { mode: SeedMode::Never, ratio: 1.0, hours: 24 }
+    }
+}
+
+/// Rule for all torrents with a tracker of this site.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SeedSite {
+    pub host: String,
+    pub rule: SeedRule,
+}
+
+/// Wishes for videos from web pages.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct VideoOptions {
+    /// `best`, a height such as `1080`, or `audio`.
+    pub quality: String,
+    /// `auto`, `mp4` or `mkv`.
+    pub container: String,
+    /// `best`, `mp3`, `m4a`, `opus` or `flac`.
+    pub audio: String,
+    pub subtitles: bool,
+    pub languages: String,
+    pub metadata: bool,
+}
+
+impl Default for VideoOptions {
+    fn default() -> Self {
+        Self {
+            quality: "best".into(),
+            container: "mp4".into(),
+            audio: "mp3".into(),
+            subtitles: false,
+            languages: "en.*,de.*".into(),
+            metadata: true,
+        }
+    }
+}
+
+/// What VirusTotal knows about a file.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Report {
+    /// Scanners that object to it.
+    pub flagged: u32,
+    pub total: u32,
+    pub hash: String,
+}
+
+impl Report {
+    /// One or two out of seventy are usually wrong.
+    pub fn is_threat(&self) -> bool {
+        self.flagged >= 3
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Reputation {
+    #[default]
+    Off,
+    /// Only sends the checksum.
+    Lookup,
+    /// Also uploads files nobody has checked before.
+    Upload,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -195,6 +289,13 @@ pub struct Item {
     pub files: Vec<FileEntry>,
     pub uploaded: u64,
     pub scan: Option<ScanState>,
+    pub report: Option<Report>,
+    /// Is being shared or will be as soon as there is a free place.
+    pub seeding: bool,
+    pub seeded_ms: u64,
+    /// Overrides the rules from the settings.
+    pub seed_rule: Option<SeedRule>,
+    pub video: Option<VideoOptions>,
     /// The local copy is gone because it was moved to a cloud storage.
     pub moved: bool,
     /// Vanishes from the list once finished.
@@ -232,6 +333,9 @@ impl Item {
         self.remote_id = None;
         self.uploaded = 0;
         self.scan = None;
+        self.report = None;
+        self.seeding = false;
+        self.seeded_ms = 0;
         self.moved = false;
         self.files.iter_mut().for_each(|f| f.done = 0);
         self.error = None;
@@ -356,11 +460,23 @@ pub struct TorrentSettings {
     /// Bytes per second, 0 is unlimited.
     pub upload_limit: u64,
     pub peers: usize,
+    pub seed: SeedRule,
+    pub seed_sites: Vec<SeedSite>,
+    /// Torrents that are shared at the same time.
+    pub max_seeding: usize,
 }
 
 impl Default for TorrentSettings {
     fn default() -> Self {
-        Self { dht: true, upload: true, upload_limit: 1024 * 1024, peers: 80 }
+        Self {
+            dht: true,
+            upload: true,
+            upload_limit: 1024 * 1024,
+            peers: 80,
+            seed: SeedRule::default(),
+            seed_sites: Vec::new(),
+            max_seeding: 5,
+        }
     }
 }
 
@@ -503,6 +619,14 @@ pub struct Settings {
     pub accounts: Vec<Account>,
     pub destinations: Vec<Destination>,
     pub scan: ScanMode,
+    /// VirusTotal, needs a key.
+    pub reputation: Reputation,
+    pub video: VideoOptions,
+    /// Account that takes torrents and Usenet unless told otherwise, empty for
+    /// this computer.
+    pub cloud_first: String,
+    /// Whether they stay there.
+    pub cloud_keep: bool,
     pub privacy: Privacy,
     pub consent: Consent,
     pub watch_clipboard: bool,
@@ -514,6 +638,7 @@ pub struct Settings {
     pub accent: String,
     /// `full`, `reduced` or `off`.
     pub effects: String,
+    pub mascot: bool,
     pub language: String,
     pub browser_integration: bool,
     /// Ask before starting downloads that were caught by the browser extension.
@@ -523,7 +648,7 @@ pub struct Settings {
 }
 
 pub const MAX_CONNECTIONS: u32 = 32;
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 /// What a common browser sends. A name of our own would make every download
 /// recognizable.
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0";
@@ -581,6 +706,10 @@ impl Default for Settings {
             accounts: Vec::new(),
             destinations: Vec::new(),
             scan: ScanMode::Selected,
+            reputation: Reputation::Off,
+            video: VideoOptions::default(),
+            cloud_first: String::new(),
+            cloud_keep: false,
             privacy: Privacy::default(),
             consent: Consent::default(),
             watch_clipboard: true,
@@ -589,8 +718,9 @@ impl Default for Settings {
             autostart: false,
             auto_update: true,
             theme: "dark".into(),
-            accent: "current".into(),
+            accent: "leaf".into(),
             effects: "full".into(),
+            mascot: true,
             language: "en".into(),
             browser_integration: true,
             confirm_browser: true,
@@ -604,7 +734,12 @@ impl Default for Settings {
 pub fn migrate(v: &mut serde_json::Value) {
     use serde_json::{json, Value};
     let Some(s) = v.as_object_mut() else { return };
-    if s.get("version").and_then(Value::as_u64).unwrap_or(1) >= VERSION.into() {
+    let version = s.get("version").and_then(Value::as_u64).unwrap_or(1);
+    if version < 3 && s.get("accent") == Some(&json!("current")) {
+        s.remove("accent");
+    }
+    s.insert("version".into(), json!(VERSION));
+    if version >= 2 {
         return;
     }
     for (key, old) in [("useCategoryDirs", json!(true)), ("theme", json!("system")), ("language", json!("system"))] {
@@ -638,7 +773,6 @@ pub fn migrate(v: &mut serde_json::Value) {
             }
         }
     }
-    s.insert("version".into(), json!(VERSION));
 }
 
 /// Reasons to think twice before opening a file.
@@ -649,6 +783,8 @@ pub enum Risk {
     Program,
     /// Pretends to be something else, for example `photo.jpg.exe`.
     Disguised,
+    /// Several scanners at VirusTotal object to it.
+    Flagged,
 }
 
 pub fn risk(file_name: &str) -> Option<Risk> {
@@ -734,11 +870,23 @@ pub struct Progress {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeedProgress {
+    pub id: Id,
+    pub speed: u64,
+    pub uploaded: u64,
+    pub peers: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", content = "data", rename_all = "camelCase")]
 pub enum Event {
     Item(Box<Item>),
     Removed(Id),
     Progress(Vec<Progress>),
+    Seeds(Vec<SeedProgress>),
+    /// The user has to sign in on this page.
+    SignInPage(String),
     Queues(Vec<Queue>),
     Settings(Box<Settings>),
     /// A download reached a final state by itself.

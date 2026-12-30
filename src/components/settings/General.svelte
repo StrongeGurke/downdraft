@@ -23,4 +23,5 @@
 <Toggle label={t("notifications")} checked={s.notifications} onchange={(notifications) => set({ notifications })} />
 <Toggle label={t("tray")} hint={t("trayHint")} checked={s.closeToTray} onchange={(closeToTray) => set({ closeToTray })} />
 <Toggle label={t("autostart")} checked={s.autostart} onchange={(autostart) => set({ autostart })} />
+<button type="button" class="btn" onclick={() => (store.dialog = { kind: "welcome" })}>{t("setupAgain")}</button>
 <Toggle label={t("autoUpdate")} hint={t("autoUpdateHint")} checked={s.autoUpdate} onchange={(autoUpdate) => set({ autoUpdate })} />

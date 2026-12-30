@@ -5,10 +5,13 @@
   import { errorText, t } from "../lib/i18n.svelte";
   import { readSources } from "../lib/sources";
   import { accountName, queueName, store } from "../lib/store.svelte";
-  import type { Failure, NewDownload, Probe, Route } from "../lib/types";
+  import type { Failure, NewDownload, Probe, Route, SeedRule as SeedRuleType } from "../lib/types";
   import Dialog from "./Dialog.svelte";
   import Icon from "./Icon.svelte";
   import Toggle from "./Toggle.svelte";
+  import SeedRule from "./SeedRule.svelte";
+  import VideoChoice from "./VideoChoice.svelte";
+  import VideoTools from "./VideoTools.svelte";
 
   let { downloads }: { downloads: NewDownload[] } = $props();
   const given = untrack(() => downloads);
@@ -33,38 +36,53 @@
   let limit = $state(0);
   let connections = $state<number | null>(null);
   let route = $state<Route | "">("");
-  let account = $state("");
-  let keep = $state(false);
+  /** Where it goes: this PC, through an account, or only into the cloud. */
+  let picked = $state<"pc" | "via" | "keep" | null>(null);
+  let accountId = $state("");
+  /** Look for a video on the page instead of loading the page itself. */
+  let asVideo = $state(false);
+  let video = $state(untrack(() => $state.snapshot(store.settings.video)));
+  let seed = $state<SeedRuleType | null>(null);
+  let cached = $state(false);
   let airlock = $state(false);
   let upload = $state("");
   let incognito = $state(false);
   let wanted = $state<boolean[]>([]);
 
+  const toolsReady = $derived(["yt-dlp", "ffmpeg"].every((id) => store.components.some((c) => c.id === id && c.installed)));
   const count = $derived(urls.length + sources.length);
   const single = $derived(count === 1);
   const magnets = $derived(urls.some((u) => u.startsWith("magnet:")));
   const kind = $derived(probe?.kind ?? (magnets ? "torrent" : "http"));
   const p2p = $derived(kind === "torrent" || kind === "usenet");
+  const list = $derived(probe?.video?.entries ?? []);
   const accounts = $derived(
     store.settings.accounts.filter((a) => {
       const p = store.provider(a);
       return p && (sources.length && !probe ? p.torrents || p.usenet : kind === "torrent" ? p.torrents : kind === "usenet" ? p.usenet : p.links || p.web);
     }),
   );
-  const chosen = $derived(accounts.find((a) => a.id === account));
-  const canKeep = $derived(!!chosen && !!store.provider(chosen)?.library && (p2p || !!sources.length || !!store.provider(chosen)?.web));
+  const target = $derived.by(() => {
+    if (!accounts.length) return "pc";
+    if (picked) return picked === "keep" && !canKeep ? "via" : picked;
+    return (p2p || sources.length) && accounts.some((a) => a.id === store.settings.cloudFirst) ? (store.settings.cloudKeep ? "keep" : "via") : "pc";
+  });
+  const partner = $derived(accounts.find((a) => a.id === accountId) ?? accounts.find((a) => a.id === store.settings.cloudFirst) ?? accounts[0]);
+  const chosen = $derived(target === "pc" ? undefined : partner);
+  const keep = $derived(target === "keep");
+  const canKeep = $derived(!!partner && !!store.provider(partner)?.library && (p2p || !!sources.length || !!store.provider(partner)?.web));
   const total = $derived(probe?.files.length ? probe.files.reduce((sum, f, i) => sum + (wanted[i] ? f.size : 0), 0) : (probe?.total ?? null));
 
   /** Context from the browser belongs to exactly one address. */
   const base = (url: string): NewDownload => {
     const { cookie, userAgent, fileName } = given.find((d) => d.url === url) ?? {};
-    return { cookie: cookie ?? "", userAgent, fileName, url, referer: referer || null, username, password, route: route || null };
+    return { cookie: cookie ?? "", userAgent, fileName, url, referer: referer || null, username, password, route: route || null, video: asVideo ? $state.snapshot(video) : null };
   };
 
   // Check the link shortly after typing stops, ignoring outdated answers.
   $effect(() => {
     const [input, files] = [text, sources];
-    void [username, password, referer, route, retry];
+    void [username, password, referer, route, retry, asVideo];
     let current = true;
     const timer = setTimeout(async () => {
       const found = await api.expand(input);
@@ -78,7 +96,7 @@
         const p = await api.probe(untrack(() => (files[0] ? { ...files[0], route: route || null } : base(found[0]))));
         if (current) {
           probe = p;
-          wanted = p.files.map((f) => f.selected);
+          wanted = p.video?.entries.length ? p.video.entries.map(() => true) : p.files.map((f) => f.selected);
         }
       } catch (e) {
         if (current) problem = e as Failure;
@@ -90,6 +108,15 @@
       checking = false;
       clearTimeout(timer);
     };
+  });
+
+  // TorBox and the like may have a torrent already.
+  $effect(() => {
+    cached = false;
+    if (kind !== "torrent" || !probe || !partner || !store.provider(partner)?.manage) return;
+    let current = true;
+    api.isCached(partner.id, urls[0] ?? "", probe.source ?? sources[0]?.source ?? null).then((yes) => current && (cached = yes), () => {});
+    return () => (current = false);
   });
 
   async function pick(list: FileList | null | undefined) {
@@ -104,20 +131,21 @@
     if (!count || busy) return;
     if ((p2p || sources.length) && !(await store.consent())) return;
     busy = true;
-    const some = probe?.files.length && wanted.some((w) => !w) ? wanted.flatMap((w, i) => (w ? [i] : [])) : null;
+    const some = probe?.files.length && !list.length && wanted.some((w) => !w) ? wanted.flatMap((w, i) => (w ? [i] : [])) : null;
     const common = {
       dir: dir || null, queue, connections, speedLimit: (limit || 0) * 1024, route: route || null, account: chosen?.id ?? null,
-      keep: canKeep && keep, airlock: canKeep && keep && airlock, upload: upload || null, incognito, select: single ? some : null,
+      keep: canKeep && keep, airlock: canKeep && keep && airlock, upload: upload || null, incognito, seed: kind === "torrent" && target === "pc" ? $state.snapshot(seed) : null, select: single ? some : null,
     };
-    const list = [
+    const film = probe?.video ? { video: $state.snapshot(video), kind: undefined } : {};
+    const all = list.length ? list.flatMap((e, i): NewDownload[] => (wanted[i] ? [{ url: e.url, ...common, select: null, fileName: e.title, video: $state.snapshot(video) }] : [])) : [
       // The contents of a magnet link are known already, so they are passed on.
       ...urls.map((url): NewDownload => {
         const b = base(url);
-        return { ...b, ...common, fileName: single ? fileName || b.fileName : b.fileName, checksum: single ? checksum : null, source: single ? probe?.source : null };
+        return { ...b, ...common, fileName: single ? fileName || b.fileName : b.fileName, checksum: single ? checksum : null, source: single ? probe?.source : null, ...("video" in film ? { video: film.video, fileName: fileName || probe?.fileName } : {}) };
       }),
       ...sources.map((s): NewDownload => ({ ...s, ...common, fileName: single ? fileName || null : null })),
     ];
-    const ids = await store.run(api.add($state.snapshot(list) as NewDownload[], start));
+    const ids = await store.run(api.add($state.snapshot(all) as NewDownload[], start));
     busy = false;
     if (ids) {
       store.dialog = null;
@@ -152,11 +180,19 @@
       <span>{t("consentNeeded")}</span><button type="button" class="link" onclick={agree}>{t("review")}</button>
     {:else if problem}
       <span class="bad">{errorText(problem)}</span>
-      {#if problem.code === "missing"}<button type="button" class="link" onclick={() => (store.dialog = { kind: "settings", tab: "network" })}>{t("install")}</button>{/if}
+      
     {:else if count > 1}
       <b>{t("nLinks", count)}</b>
+    {:else if probe?.video}
+      <b>{list.length ? t("nVideos", list.length) : t("videoFound")}</b>
+      {#if probe.total && video.quality === store.settings.video.quality}<span>{t("aboutSize", size(probe.total))}</span>{/if}
+      {#if probe.duplicate !== null}<span class="bad">{t("duplicate")}</span>{/if}
+    {:else if probe?.page}
+      <b>{t("isPage")}</b>
+      {#if toolsReady}<button type="button" class="link" onclick={() => (asVideo = true)}>{t("findVideo")}</button>{/if}
     {:else if probe}
       <b>{probe.kind === "hls" ? t("stream") : total === null ? t("unknownSize") : size(total)}</b>
+      {#if cached}<span class="good">{t("cachedAt", accountName(partner!))}</span>{/if}
       {#if probe.kind === "torrent" || probe.kind === "usenet"}<span>{t(probe.kind)}</span>{/if}
       {#if !probe.resumable}<span>{t("noResume")}</span>{/if}
       {#if probe.duplicate !== null}<span class="bad">{t("duplicate")}</span>{/if}
@@ -165,6 +201,33 @@
     {/if}
   </div>
 
+  {#if accounts.length && !probe?.video}
+    <div class="field">
+      <span id="goal">{t("loadTo")}</span>
+      <div class="seg" role="radiogroup" aria-labelledby="goal">
+        <button type="button" role="radio" aria-checked={target === "pc"} onclick={() => (picked = "pc")}>{t("thisPc")}</button>
+        <button type="button" role="radio" aria-checked={target === "via"} onclick={() => (picked = "via")}>{t("viaCloud", accountName(partner!))}</button>
+        {#if canKeep}<button type="button" role="radio" aria-checked={target === "keep"} onclick={() => (picked = "keep")}>{t("onlyCloud", accountName(partner!))}</button>{/if}
+      </div>
+    </div>
+    {#if target !== "pc"}
+      <p class="hint">{t(keep ? "keepCloudHint" : "viaCloudHint", accountName(partner!))}</p>
+      {#if accounts.length > 1}<label class="field"><span>{t("cloudAccount")}</span><select value={partner!.id} onchange={(e) => (accountId = e.currentTarget.value)}>{#each accounts as a (a.id)}<option value={a.id}>{accountName(a)}</option>{/each}</select></label>{/if}
+      {#if keep && store.provider(partner)?.airlock}<Toggle label={t("airlock")} hint={t("airlockHint")} checked={airlock} onchange={(on) => (airlock = on)} />{/if}
+    {/if}
+  {:else if p2p || sources.length}
+    <p class="hint">{t("cloudTip")} <button type="button" class="link" onclick={() => (store.dialog = { kind: "settings", tab: "clouds" })}>{t("addAccount")}</button></p>
+  {/if}
+  {#if (probe?.page && !probe.video && !toolsReady) || problem?.code === "missing"}
+    <div class="card"><p>{t("pageHint")}</p><VideoTools oninstalled={() => ((asVideo = true), retry++)} /></div>
+  {/if}
+  {#if probe?.video}<VideoChoice value={video} heights={probe.video.heights.length ? probe.video.heights : undefined} onchange={(v) => (video = v)} />{/if}
+  {#if list.length}
+    <div class="files">
+      <label class="file all"><input type="checkbox" checked={wanted.every(Boolean)} onchange={(e) => (wanted = wanted.map(() => e.currentTarget.checked))} /><span>{t("nVideos", list.length)}</span></label>
+      {#each list as e, i (i)}<label class="file"><input type="checkbox" bind:checked={wanted[i]} /><span title={e.url}>{e.title}</span></label>{/each}
+    </div>
+  {/if}
   {#if probe && probe.files.length > 1}
     <div class="files">
       <label class="file all"><input type="checkbox" checked={wanted.every(Boolean)} indeterminate={wanted.some(Boolean) && !wanted.every(Boolean)} onchange={(e) => (wanted = wanted.map(() => e.currentTarget.checked))} /><span>{t("nFiles", probe.files.length)}</span></label>
@@ -174,7 +237,7 @@
     </div>
   {/if}
 
-  {#if single}
+  {#if single && !list.length}
     <label class="field"><span>{t("fileName")}</span><input bind:value={fileName} placeholder={given[0]?.fileName || probe?.fileName} spellcheck="false" /></label>
   {/if}
   <div class="two">
@@ -187,21 +250,12 @@
     </label>
   </div>
 
-  {#if accounts.length}
-    <div class="card">
-      <label class="field"><span>{t("loadWith")}</span>
-        <select bind:value={account}><option value="">{t("thisPc")}</option>{#each accounts as a (a.id)}<option value={a.id}>{accountName(a)}</option>{/each}</select>
-      </label>
-      {#if canKeep}
-        <Toggle label={t("keepCloud")} hint={t("keepCloudHint")} checked={keep} onchange={(on) => (keep = on)} />
-        {#if keep && store.provider(chosen)?.airlock}<Toggle label={t("airlock")} hint={t("airlockHint")} checked={airlock} onchange={(on) => (airlock = on)} />{/if}
-      {/if}
-    </div>
-  {/if}
-
   {#if p2p && (route || store.settings.p2pRoute) === "tor"}<p class="hint">{t("torP2p")}</p>{/if}
   <details>
     <summary>{t("more")}</summary>
+    {#if kind === "torrent" && target === "pc"}
+      <div class="more"><SeedRule label={t("seedAfter")} rule={seed ?? store.settings.torrent.seed} onchange={(r) => (seed = r)} /></div>
+    {/if}
     <div class="grid more">
       <label class="field"><span>{t("route")}</span>
         <select bind:value={route}><option value="">{t("defaultValue")}</option>{#each ["direct", "vpn", "proxy", "tor"] as const as r (r)}<option value={r}>{t(`route_${r}`)}</option>{/each}</select>

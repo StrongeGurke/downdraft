@@ -2,6 +2,7 @@
 //! share no peer id, no DHT node and no proxy circuit.
 
 mod meta;
+pub mod seed;
 mod storage;
 
 pub use meta::{info_hash, inspect, magnet_name, Torrent};

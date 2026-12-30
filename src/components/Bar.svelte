@@ -27,7 +27,6 @@
   {:else}
     <span style:left="0" style:width="100%"><i style:transform="scaleX({done})"></i></span>
   {/if}
-  {#if row.status === "active"}<em class="decor"></em>{/if}
 </div>
 
 <style>
@@ -60,34 +59,9 @@
   b {
     position: absolute;
     inset-block: 0;
-    width: 30%;
+    width: 100%;
+    opacity: 0.35;
     border-radius: inherit;
     background: var(--a);
-    animation: drift 1.4s ease-in-out infinite;
-  }
-  /* Light flows along the bar while data does. */
-  em {
-    position: absolute;
-    inset-block: 0;
-    left: 0;
-    width: 45%;
-    background: linear-gradient(90deg, transparent, oklch(1 0 0 / 0.38), transparent);
-    animation: flow 2.1s linear infinite;
-  }
-  @keyframes flow {
-    from {
-      transform: translateX(-100%);
-    }
-    to {
-      transform: translateX(223%);
-    }
-  }
-  @keyframes drift {
-    from {
-      transform: translateX(-100%);
-    }
-    to {
-      transform: translateX(334%);
-    }
   }
 </style>

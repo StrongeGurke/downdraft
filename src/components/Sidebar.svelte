@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { fly } from "svelte/transition";
   import { api } from "../lib/api";
   import { t } from "../lib/i18n.svelte";
   import { accountName, queueName, store, typeName, type View } from "../lib/store.svelte";
+  import { COLORS } from "../lib/theme";
   import Icon from "./Icon.svelte";
 
   const library = [
@@ -18,27 +18,16 @@
   const used = $derived(new Set(store.all.map((r) => r.category)));
   const types = $derived([...store.settings.categories.map((c) => c.id), "other"].filter((id) => used.has(id) || current({ kind: "category", id })));
   const clouds = $derived(store.settings.accounts.filter((a) => store.provider(a)?.library));
-
-  // The marker glides to the chosen entry.
-  let nav = $state<HTMLElement>()!;
-  let marker = $state({ top: 0, shown: false });
-  $effect(() => {
-    void [store.view, types, clouds, store.queues];
-    const el = nav.querySelector<HTMLElement>("[aria-current]");
-    const top = el ? el.getBoundingClientRect().top - nav.getBoundingClientRect().top + nav.scrollTop : 0;
-    marker = { top, shown: !!el };
-  });
 </script>
 
 {#snippet entry(v: View, icon: string, label: string)}
   <button class={["entry", current(v) && "current"]} aria-current={current(v) ? "page" : undefined} onclick={() => ((store.view = v), (store.selection = []))}>
-    <Icon name={icon} /><span class="label">{label}</span><span class="n">{count(v) || ""}</span>
+    <span class="tint" style:--c={COLORS[v.kind === "status" || v.kind === "category" ? v.id : v.kind] ?? COLORS.other}><Icon name={icon} /></span><span class="label">{label}</span><span class="n">{count(v) || ""}</span>
   </button>
 {/snippet}
 
 <nav>
-  <div class="scroll" bind:this={nav}>
-  <span class={["marker", marker.shown && "shown"]} style:transform="translateY({marker.top}px)"></span>
+  <div class="scroll">
   <section>
     {#each library as [id, icon] (id)}{@render entry({ kind: "status", id }, icon, t(id))}{/each}
   </section>
@@ -71,7 +60,7 @@
   </div>
   <div class="end">
     {#if store.update.version && (store.update.ready || store.update.portable)}
-      <button class="update" in:fly={{ y: 20, duration: 400 }} onclick={() => (store.update.ready ? store.run(api.installUpdate()) : (store.dialog = { kind: "settings", tab: "about" }))}>
+      <button class="update" onclick={() => (store.update.ready ? store.run(api.installUpdate()) : (store.dialog = { kind: "settings", tab: "about" }))}>
         <Icon name="rotate-cw" /><span class="two"><b>{t("updateReady", store.update.version)}</b><span>{t(store.update.ready ? "updateRestart" : "updatePortable")}</span></span>
       </button>
     {/if}
@@ -113,28 +102,6 @@
     font-style: normal;
     color: var(--dim);
   }
-  .marker {
-    position: absolute;
-    inset: 0 0 auto 10px;
-    height: 34px;
-    border-radius: 8px;
-    background: var(--a-soft);
-    opacity: 0;
-    transition: transform 0.5s var(--spring), opacity 0.2s;
-  }
-  .marker::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    top: 9px;
-    width: 3px;
-    height: 16px;
-    border-radius: 3px;
-    background: var(--a);
-  }
-  .shown {
-    opacity: 1;
-  }
   .entry {
     position: relative;
     display: flex;
@@ -150,7 +117,6 @@
     color: var(--dim);
     line-height: 1;
     text-align: left;
-    transition: background 0.15s, color 0.15s;
   }
   .entry:hover {
     background: var(--hover);
@@ -158,12 +124,9 @@
   }
   .current,
   .current:hover {
-    background: none;
+    background: var(--a-soft);
     color: var(--text);
     font-weight: 640;
-  }
-  .current > :global(svg) {
-    color: var(--a);
   }
   .label {
     flex: 1;
@@ -188,7 +151,6 @@
     border-radius: 7px;
     background: var(--raised);
     opacity: 0;
-    transition: opacity 0.15s;
   }
   .queue:hover .tools,
   .queue:focus-within .tools {
@@ -220,10 +182,6 @@
     background: var(--a);
     color: var(--on-a);
     text-align: left;
-    transition: transform 0.45s var(--spring);
-  }
-  .update:hover {
-    transform: translateY(-2px);
   }
   .two {
     display: grid;

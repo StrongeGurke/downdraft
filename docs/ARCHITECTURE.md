@@ -25,7 +25,10 @@ src/              Svelte 5 interface, talks to the shell through src/lib/api.ts
 | `providers/` | cloud services that load for you |
 | `storage.rs` | copies to cloud storage with rclone or the Proton Drive CLI |
 | `net/` | routes: direct, bound to a VPN adapter, proxy, Tor |
-| `scan.rs` | Microsoft Defender |
+| `scan.rs`, `reputation.rs` | Microsoft Defender, VirusTotal |
+| `video.rs` | videos from web pages with yt-dlp |
+| `stream.rs` | loopback server for playing cloud files along the chosen route |
+| `torrent/seed.rs` | sharing finished torrents, read only |
 | `components.rs` | optional helper programs with pinned checksums |
 | `bundle.rs` | downloads that consist of several files |
 | `http.rs` | client, requests, reading response headers |
@@ -76,6 +79,11 @@ meant for a cloud provider.
 
 The window exists only while it is visible. Closing it ends WebView2 completely, and events for the page are kept until there is
 one again.
+
+## Island
+
+`Island.svelte` is the only part of the page that moves. It is a popover that changes its own size, so nothing else is laid out again, and
+dialogs start from its position (`motion.ts`). Values change once per second. Please keep other parts free of transitions.
 
 ## Browser link
 

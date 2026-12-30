@@ -1,148 +1,172 @@
+<!-- What is being loaded in plain numbers, with one bar per second. -->
 <script lang="ts">
-  import { untrack } from "svelte";
-  import { duration, parts, rate } from "../lib/format";
+  import { api } from "../lib/api";
+  import { duration, parts, rate, size } from "../lib/format";
   import { t } from "../lib/i18n.svelte";
-  import { store } from "../lib/store.svelte";
-  import Current from "./Current.svelte";
-  import Digits from "./Digits.svelte";
+  import { accountName, queueName, store, typeName } from "../lib/store.svelte";
+  import Graph from "./Graph.svelte";
   import Icon from "./Icon.svelte";
+  import Mascot from "./Mascot.svelte";
 
-  // A new value every second leaves the digits time to come to rest.
-  let shown = $state(0);
-  const running = $derived(store.speed > 0);
-  $effect(() => {
-    const show = () => (shown = untrack(() => store.speed));
-    show();
-    if (!running) return;
-    const timer = setInterval(show, 1000);
-    return () => clearInterval(timer);
+  let { search = $bindable() }: { search?: HTMLInputElement } = $props();
+  const title = $derived.by(() => {
+    const v = store.view;
+    if (v.kind === "queue") return queueName(store.queues.find((q) => q.id === v.id) ?? store.queues[0]);
+    if (v.kind === "category") return typeName(v.id);
+    if (v.kind === "cloud") return accountName(store.settings.accounts.find((a) => a.id === v.id)!);
+    return t(v.id as "all");
   });
-  const [value, unit] = $derived(parts(shown));
-  let width = $state(340);
+  const done = $derived(store.all.filter((r) => r.status === "completed" && !r.seeding).map((r) => r.id));
+  const [value, unit] = $derived(parts(store.now.speed));
   const routes = $derived([...new Set(store.active.map((r) => r.route ?? (r.kind === "torrent" || r.kind === "usenet" ? store.settings.p2pRoute : store.settings.route)))].filter((r) => r !== "direct"));
-
-  // A soft light follows the pointer; it is only ever moved, never repainted.
-  let glow = $state<HTMLElement>();
-  function follow(e: PointerEvent) {
-    const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    if (glow) glow.style.transform = `translate(${e.clientX - box.left - 180}px, ${e.clientY - box.top - 180}px)`;
-  }
+  const left = $derived(store.active.reduce((s, r) => s + Math.max(0, (r.total ?? r.downloaded) - r.downloaded), 0));
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<header onpointermove={follow}>
-  <div class="glow decor" bind:this={glow}></div>
-  <div class="flow" style:--read="{width}px"><Current history={store.history} streaks={64} /></div>
-  <div class="read" bind:clientWidth={width}>
-    <p class="speed"><Digits {value} /><span class="unit">{unit}/s</span></p>
-    <p class="sub">
-      {#if store.active.length}
-        <span>{t("nActive", store.active.length)}</span>
-        {#if store.remaining}<i></i><span>{t("left", duration(store.remaining))}</span>{/if}
-        {#if store.uploadSpeed}<i></i><span>{t("uploads", rate(store.uploadSpeed))}</span>{/if}
-        {#each routes as r (r)}<span class="chip">{t(`route_${r}`)}</span>{/each}
-      {:else}
-        <span>{t("idle")}</span>
-      {/if}
-    </p>
-  </div>
-  <div class="actions">
-    <button
-      class={["btn", store.settings.limitEnabled && "on"]}
-      aria-pressed={store.settings.limitEnabled}
-      title={t("limit")}
-      onclick={() => store.change({ limitEnabled: !store.settings.limitEnabled })}
-    >
-      <Icon name="gauge" /><span class="label">{store.settings.limitEnabled ? t("limitOn", rate(store.settings.speedLimit)) : t("limitOff")}</span>
-    </button>
+<header>
+  <div class="tools">
+    <h1>{title}</h1>
+    <div class="search"><Icon name="search" /><input bind:this={search} bind:value={store.query} placeholder={t("search")} aria-label={t("search")} spellcheck="false" /></div>
+    {#if done.length}<button class="icon" title={t("clearDone")} aria-label={t("clearDone")} onclick={() => store.run(api.remove(done, false))}><Icon name="check" /></button>{/if}
     <button class="btn main" title={t("add")} onclick={() => store.openAdd()}><Icon name="plus" /><span class="label">{t("add")}</span></button>
+  </div>
+  <div class="board">
+    <div class="speed">
+      <span class="dim">{t("network")}</span>
+      <p><b>{value}</b> {unit}/s</p>
+      {#if routes.length}<div class="routes">{#each routes as r (r)}<span class="chip">{t(`route_${r}`)}</span>{/each}</div>{/if}
+    </div>
+    <dl>
+      <dt>{t("peak")}</dt><dd>{rate(store.peak)}</dd>
+      <dt><i></i>{t("diskSpeed")}</dt><dd>{rate(store.now.disk)}</dd>
+      <dt>{t("remaining")}</dt><dd>{store.remaining ? duration(store.remaining) : left ? size(left) : "–"}</dd>
+      <dt>{t("uploadSpeed")}</dt><dd>{rate(store.now.up)}</dd>
+    </dl>
+    <div class="graph"><Graph bars={store.history} line={store.disk} theme={store.settings.theme + store.settings.accent} /></div>
+    {#if store.settings.mascot && store.all.length}<div class="girl"><Mascot width={94} asleep={!store.active.length} /></div>{/if}
   </div>
 </header>
 
 <style>
   header {
-    position: relative;
-    display: flex;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 16px;
-    height: 148px;
-    padding: 18px 20px;
-    border-bottom: 1px solid var(--line);
     flex: none;
-    overflow: hidden;
   }
-  .glow {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 360px;
-    height: 360px;
-    border-radius: 50%;
-    background: radial-gradient(closest-side, var(--a-soft), transparent);
-    opacity: 0;
-    transition: opacity 0.5s;
-    pointer-events: none;
-    will-change: transform;
-  }
-  header:hover .glow {
-    opacity: 1;
-  }
-  .flow {
-    position: absolute;
-    inset: 0;
-    /* Keeps the readout legible. */
-    mask-image: linear-gradient(90deg, transparent calc(var(--read) + 24px), #000 calc(var(--read) + 170px));
-  }
-  .read,
-  .actions {
-    position: relative;
-  }
-  .speed {
-    display: flex;
-    align-items: baseline;
-    gap: 9px;
-    font-size: 48px;
-    font-weight: 600;
-    line-height: 1;
-    letter-spacing: -0.015em;
-    white-space: nowrap;
-  }
-  .unit {
-    font-size: 19px;
-    font-weight: 450;
-    letter-spacing: 0;
-    color: var(--dim);
-  }
-  .sub {
+  .tools {
     display: flex;
     align-items: center;
-    gap: 8px;
-    height: 22px;
-    margin-top: 9px;
-    color: var(--dim);
+    gap: 10px;
+    padding: 14px 20px 10px;
+  }
+  h1 {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    font-size: 22px;
+    font-weight: 660;
+    line-height: 34px;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .sub i {
-    width: 3px;
-    height: 3px;
-    border-radius: 50%;
-    background: currentColor;
+  .search {
+    position: relative;
+    width: min(260px, 32%);
+    color: var(--dim);
   }
-  .actions {
+  .search :global(svg) {
+    position: absolute;
+    left: 10px;
+    top: 9px;
+    width: 16px;
+    height: 16px;
+  }
+  .search input {
+    padding-left: 34px;
+    color: var(--text);
+  }
+  .board {
+    position: relative;
     display: flex;
-    gap: 8px;
+    align-items: stretch;
+    gap: 26px;
+    height: 118px;
+    padding: 0 20px;
+    border-bottom: 1px solid var(--line);
   }
-  @container (max-width: 640px) {
-    .label {
+  .speed {
+    display: grid;
+    align-content: center;
+    gap: 2px;
+    min-width: 158px;
+    flex: none;
+    white-space: nowrap;
+  }
+  .speed p {
+    color: var(--dim);
+    font-size: 17px;
+    line-height: 1.1;
+  }
+  .speed b {
+    color: var(--text);
+    font-size: 38px;
+    font-weight: 640;
+    letter-spacing: -0.01em;
+  }
+  .routes {
+    display: flex;
+    gap: 6px;
+    margin-top: 4px;
+  }
+  .dim,
+  dt {
+    color: var(--dim);
+    font-size: 13.5px;
+  }
+  dl {
+    display: grid;
+    grid-template-columns: auto auto;
+    align-content: center;
+    align-items: baseline;
+    gap: 3px 16px;
+    margin: 0;
+    flex: none;
+    white-space: nowrap;
+  }
+  dd {
+    min-width: 76px;
+    margin: 0;
+    text-align: right;
+  }
+  dt i {
+    display: inline-block;
+    width: 9px;
+    height: 3px;
+    margin-right: 6px;
+    border-radius: 2px;
+    background: var(--gold);
+    vertical-align: middle;
+  }
+  .graph {
+    flex: 1;
+    min-width: 0;
+    padding-top: 18px;
+  }
+  .girl {
+    align-self: flex-end;
+    z-index: 1;
+    flex: none;
+    margin: 0 -14px 0 -8px;
+  }
+  @container (max-width: 760px) {
+    .girl {
       display: none;
     }
-    .btn {
+  }
+  @container (max-width: 640px) {
+    .label,
+    dl {
+      display: none;
+    }
+    .tools .btn {
       padding: 0 8px;
     }
-  }
-  .on {
-    border-color: var(--a);
-    color: var(--a);
   }
 </style>

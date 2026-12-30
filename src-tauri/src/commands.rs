@@ -99,6 +99,19 @@ commands![
     fetch_from_library,
     delete_from_library,
     airlock,
+    set_seeding,
+    remote_files,
+    edit_library,
+    control_library,
+    remote_magnet,
+    remote_link,
+    is_cached,
+    feeds,
+    add_feed,
+    control_feed,
+    stream,
+    play_external,
+    check_reputation_key,
     start_sign_in,
     finish_sign_in,
     sign_in_storage,
@@ -314,6 +327,86 @@ async fn airlock(s: S<'_>, account: String, id: String) -> Result<()> {
 }
 
 #[tauri::command]
+async fn set_seeding(s: S<'_>, ids: Vec<Id>, on: bool) -> Result<()> {
+    s.engine.set_seeding(&ids, on).await
+}
+
+#[tauri::command]
+async fn remote_files(s: S<'_>, account: String, id: String) -> Result<Vec<RemoteFile>> {
+    s.engine.remote_files(&account, &id).await
+}
+
+#[tauri::command]
+async fn edit_library(
+    s: S<'_>,
+    account: String,
+    id: String,
+    name: Option<String>,
+    tags: Option<Vec<String>>,
+    airlocked: Option<bool>,
+) -> Result<()> {
+    s.engine.edit_library(&account, &id, name.as_deref(), tags.as_deref(), airlocked).await
+}
+
+#[tauri::command]
+async fn control_library(s: S<'_>, account: String, id: String, operation: String) -> Result<()> {
+    s.engine.control_library(&account, &id, &operation).await
+}
+
+#[tauri::command]
+async fn remote_magnet(s: S<'_>, account: String, id: String) -> Result<String> {
+    s.engine.remote_magnet(&account, &id).await
+}
+
+#[tauri::command]
+async fn remote_link(s: S<'_>, account: String, reference: String) -> Result<String> {
+    s.engine.remote_link(&account, &reference).await
+}
+
+#[tauri::command]
+async fn is_cached(s: S<'_>, account: String, url: String, source: Option<String>) -> Result<bool> {
+    s.engine.is_cached(&account, &url, source.as_deref()).await
+}
+
+#[tauri::command]
+async fn feeds(s: S<'_>, account: String) -> Result<Vec<Feed>> {
+    s.engine.feeds(&account).await
+}
+
+#[tauri::command]
+async fn add_feed(s: S<'_>, account: String, feed: Feed) -> Result<()> {
+    s.engine.add_feed(&account, &feed).await
+}
+
+#[tauri::command]
+async fn control_feed(s: S<'_>, account: String, id: String, operation: String) -> Result<()> {
+    s.engine.control_feed(&account, &id, &operation).await
+}
+
+#[tauri::command]
+async fn stream(s: S<'_>, account: String, reference: String, wish: StreamWish) -> Result<StreamInfo> {
+    s.engine.stream(&account, &reference, wish).await
+}
+
+/// Hands a stream to the player the user has chosen in Windows.
+#[tauri::command]
+fn play_external(app: AppHandle, s: S, url: String) -> Result<()> {
+    // Only our own addresses, which never contain line breaks.
+    let ours = url.strip_prefix("http://127.0.0.1:").is_some_and(|r| r.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'/'));
+    if !ours {
+        return Err(Error::InvalidUrl);
+    }
+    let file = s.data.join("play.m3u");
+    std::fs::write(&file, format!("#EXTM3U\r\n{url}\r\n"))?;
+    app.opener().open_path(file.to_string_lossy(), None::<&str>).map_err(|_| Error::NotFound)
+}
+
+#[tauri::command]
+async fn check_reputation_key(s: S<'_>) -> Result<()> {
+    s.engine.check_reputation_key().await
+}
+
+#[tauri::command]
 async fn start_sign_in(s: S<'_>, provider: String) -> Result<SignIn> {
     s.engine.start_sign_in(&provider).await
 }
@@ -346,7 +439,8 @@ fn open_file(app: AppHandle, s: S, id: Id, confirmed: bool) -> Result<Option<Ris
     if item.status != Status::Completed || !item.path().exists() {
         return Err(Error::NotFound);
     }
-    let danger = risk(&item.file_name).filter(|_| !confirmed && s.engine.settings().privacy.warn_risky);
+    let flagged = item.report.as_ref().is_some_and(Report::is_threat).then_some(Risk::Flagged);
+    let danger = flagged.or(risk(&item.file_name)).filter(|_| !confirmed && s.engine.settings().privacy.warn_risky);
     if danger.is_none() {
         app.opener().open_path(item.path().to_string_lossy(), None::<&str>).map_err(|_| Error::NotFound)?;
     }

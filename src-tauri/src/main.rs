@@ -174,7 +174,9 @@ pub fn restart_bridge(app: &AppHandle) {
         old.abort();
     }
     let _ = std::fs::remove_file(bridge::address_file(&state.data));
-    let _ = native::register(&state.data, on);
+    if !platform::is_trial() {
+        let _ = native::register(&state.data, on);
+    }
     if !on {
         return;
     }
@@ -220,6 +222,9 @@ fn forward_events(app: AppHandle, engine: Arc<Engine>) {
                     finished(&app, &engine, *id, *ok);
                 }
                 Event::Item(_) if idle() => set_taskbar(&app, None),
+                Event::SignInPage(url) => {
+                    let _ = app.opener().open_url(url, None::<&str>);
+                }
                 Event::QueueDone { .. } => {
                     show_window(&app);
                     tell(&app, "engine", &event);
@@ -245,7 +250,8 @@ fn set_taskbar(app: &AppHandle, percent: Option<u64>) {
 fn finished(app: &AppHandle, engine: &Engine, id: u64, ok: bool) {
     let Ok(item) = engine.item(id) else { return };
     let settings = engine.settings();
-    if ok && !item.moved {
+    let flagged = item.report.as_ref().is_some_and(downdraft_engine::Report::is_threat);
+    if ok && !item.moved && !flagged {
         let after = settings.category(&item.category).map_or(AfterAction::None, |c| c.after);
         // Programs are never started by themselves.
         let _ = match after {
@@ -344,7 +350,9 @@ fn setup(app: &AppHandle, data: PathBuf) -> Result<(), Box<dyn std::error::Error
     build_tray(app, &engine.settings().language)?;
     forward_events(app.clone(), engine);
     restart_bridge(app);
-    let _ = platform::register_types();
+    if !platform::is_trial() {
+        let _ = platform::register_types();
+    }
     platform::watch_clipboard(app.clone());
     updates::run(app.clone());
     started(app, &std::env::args().collect::<Vec<_>>());

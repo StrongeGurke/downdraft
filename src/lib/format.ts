@@ -23,6 +23,7 @@ export function parts(bytes: number): [string, string] {
   return [number(bytes, unit === 0 || bytes >= 100 ? 0 : bytes >= 10 ? 1 : 2), UNITS[unit]];
 }
 
+export const decimal = (value: number) => number(value, 2);
 export const size = (bytes: number) => parts(bytes).join("\u00a0");
 export const rate = (bytes: number) => `${size(bytes)}/s`;
 

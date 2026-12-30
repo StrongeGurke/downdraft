@@ -19,11 +19,17 @@ pub const SCRAPS: &str = ".ddscraps";
 struct Factory {
     root: PathBuf,
     names: Arc<[String]>,
+    read_only: bool,
 }
 
 pub fn factory(root: PathBuf, files: &[FileEntry]) -> BoxStorageFactory {
     let name = |(i, f): (usize, &FileEntry)| if f.selected { f.path.clone() } else { format!("{SCRAPS}/{i}") };
-    Factory { root, names: files.iter().enumerate().map(name).collect() }.boxed()
+    Factory { root, names: files.iter().enumerate().map(name).collect(), read_only: false }.boxed()
+}
+
+/// For finished files, which must never be changed again.
+pub fn read_only(root: PathBuf, names: Vec<String>) -> BoxStorageFactory {
+    Factory { root, names: names.into(), read_only: true }.boxed()
 }
 
 impl StorageFactory for Factory {
@@ -31,7 +37,7 @@ impl StorageFactory for Factory {
 
     fn create(&self, _: &ManagedTorrentShared, _: &TorrentMetadata) -> anyhow::Result<Storage> {
         let paths = self.names.iter().map(|n| bundle::inside(&self.root, n)).collect::<Result<Vec<_>, _>>()?;
-        Ok(Storage { files: paths.iter().map(|_| RwLock::new(None)).collect(), paths: paths.into() })
+        Ok(Storage { files: paths.iter().map(|_| RwLock::new(None)).collect(), paths: paths.into(), read_only: self.read_only })
     }
 
     fn clone_box(&self) -> BoxStorageFactory {
@@ -42,6 +48,7 @@ impl StorageFactory for Factory {
 struct Storage {
     paths: Arc<[PathBuf]>,
     files: Vec<RwLock<Option<Arc<File>>>>,
+    read_only: bool,
 }
 
 impl Storage {
@@ -56,7 +63,7 @@ impl Storage {
             if create {
                 std::fs::create_dir_all(path.parent().context("no parent folder")?)?;
             }
-            let f = File::options().read(true).write(true).create(create).truncate(false).open(path)?;
+            let f = File::options().read(true).write(!self.read_only).create(create).truncate(false).open(path)?;
             if create {
                 file::mark_sparse(&f);
             }
@@ -87,10 +94,12 @@ impl TorrentStorage for Storage {
     }
 
     fn pwrite_all(&self, id: usize, offset: u64, buf: &[u8]) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.read_only, "finished files are not changed");
         Ok(file::write_all_at(&*self.open(id, true)?, buf, offset)?)
     }
 
     fn remove_file(&self, id: usize, _: &Path) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.read_only, "finished files are not changed");
         Ok(std::fs::remove_file(self.paths.get(id).context("no such file")?)?)
     }
 
@@ -99,6 +108,9 @@ impl TorrentStorage for Storage {
     }
 
     fn ensure_file_length(&self, id: usize, length: u64) -> anyhow::Result<()> {
+        if self.read_only {
+            return Ok(());
+        }
         // Empty files have no pieces and would never be created otherwise. The
         // others grow as they are written.
         if length > 0 && !self.paths.get(id).context("no such file")?.exists() {
@@ -113,6 +125,6 @@ impl TorrentStorage for Storage {
 
     fn take(&self) -> anyhow::Result<Box<dyn TorrentStorage>> {
         let files = self.files.iter().map(|f| RwLock::new(f.write().unwrap().take())).collect();
-        Ok(Box::new(Storage { paths: self.paths.clone(), files }))
+        Ok(Box::new(Storage { paths: self.paths.clone(), files, read_only: self.read_only }))
     }
 }

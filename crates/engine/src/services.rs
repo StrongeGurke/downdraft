@@ -7,12 +7,14 @@ use crate::{
     http,
     model::*,
     net,
-    providers::{self, AccountInfo, Api, Remote, SignIn},
+    providers::{self, AccountInfo, Api, Feed, Remote, RemoteFile, SignIn},
+    reputation::Checker,
     scan,
     storage::{self, Tools},
-    usenet, Component, Error, Result,
+    stream, torrent, usenet, Component, Error, Result,
 };
-use serde::Serialize;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use serde::{Deserialize, Serialize};
 use std::{
     path::PathBuf,
     sync::Arc,
@@ -29,6 +31,28 @@ pub struct ComponentState {
     pub installed: bool,
     /// Another installation on this computer is used instead.
     pub external: bool,
+}
+
+/// What the player asks for.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct StreamWish {
+    pub audio: Option<u32>,
+    pub subtitle: Option<u32>,
+    /// Index of the height at TorBox, for example 5 for 1080p.
+    pub quality: Option<u32>,
+    /// The file as it is, without converting.
+    pub original: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamInfo {
+    pub url: String,
+    pub playlist: bool,
+    pub original: bool,
+    pub audios: Vec<String>,
+    pub subtitles: Vec<String>,
 }
 
 /// How the outside world sees a route.
@@ -49,7 +73,7 @@ impl Engine {
     /// Stores a key or password. An empty value removes it. There is no way
     /// to read it back from outside.
     pub fn set_secret(&self, key: &str, value: &str) -> Result<()> {
-        if !["account:", "news:", "storage:"].iter().any(|p| key.starts_with(p)) || key.len() > 200 {
+        if !["account:", "news:", "storage:", "service:"].iter().any(|p| key.starts_with(p)) || key.len() > 200 {
             return Err(Error::Invalid("unknown kind of secret"));
         }
         let mut i = self.lock();
@@ -284,6 +308,101 @@ impl Engine {
         self.provider_api(account).await?.airlock(id).await
     }
 
+    pub async fn remote_files(&self, account: &str, id: &str) -> Result<Vec<RemoteFile>> {
+        Ok(self.provider_api(account).await?.status(id).await?.files)
+    }
+
+    /// Name, tags and permanent storage of an entry.
+    pub async fn edit_library(
+        &self,
+        account: &str,
+        id: &str,
+        name: Option<&str>,
+        tags: Option<&[String]>,
+        airlocked: Option<bool>,
+    ) -> Result<()> {
+        self.provider_api(account).await?.edit(id, name, tags, airlocked).await
+    }
+
+    pub async fn control_library(&self, account: &str, id: &str, operation: &str) -> Result<()> {
+        self.provider_api(account).await?.control(id, operation).await
+    }
+
+    pub async fn remote_magnet(&self, account: &str, id: &str) -> Result<String> {
+        self.provider_api(account).await?.magnet(id).await
+    }
+
+    /// Temporary direct address of a file, for other programs.
+    pub async fn remote_link(&self, account: &str, reference: &str) -> Result<String> {
+        Ok(self.provider_api(account).await?.link(reference).await?.url.into())
+    }
+
+    /// Whether an account has a torrent at once.
+    pub async fn is_cached(&self, account: &str, url: &str, source: Option<&str>) -> Result<bool> {
+        let hash = match source {
+            Some(s) => {
+                let bytes = STANDARD.decode(s).map_err(|_| Error::Invalid("this is not a valid torrent or NZB file"))?;
+                torrent::Torrent::parse(&bytes)?.hash
+            }
+            None => torrent::info_hash(url)?,
+        };
+        self.provider_api(account).await?.cached(&hash).await
+    }
+
+    pub async fn feeds(&self, account: &str) -> Result<Vec<Feed>> {
+        self.provider_api(account).await?.feeds().await
+    }
+
+    pub async fn add_feed(&self, account: &str, feed: &Feed) -> Result<()> {
+        self.provider_api(account).await?.add_feed(feed).await
+    }
+
+    pub async fn control_feed(&self, account: &str, id: &str, operation: &str) -> Result<()> {
+        self.provider_api(account).await?.control_feed(id, operation).await
+    }
+
+    /// Opens a file in the cloud for a player.
+    pub async fn stream(&self, account: &str, reference: &str, wish: StreamWish) -> Result<StreamInfo> {
+        let api = self.provider_api(account).await?;
+        let mut wish = wish;
+        let found = match api.play(reference, &wish).await {
+            // Converting needs certain plans and does not work for every file.
+            Err(_) if !wish.original => {
+                wish.original = true;
+                api.play(reference, &wish).await?
+            }
+            other => other?,
+        };
+        let route = self.settings().route;
+        let client = self.client_for(route, "stream").await?;
+        stream::reachable(&client, &found.url).await?;
+        let playlist = found.url.path().ends_with(".m3u8");
+        let streams = self.streams.get_or_try_init(stream::Streams::start).await?;
+        Ok(StreamInfo {
+            url: streams.open(client, found.url),
+            playlist,
+            original: wish.original,
+            audios: found.audios,
+            subtitles: found.subtitles,
+        })
+    }
+
+    // ---- VirusTotal --------------------------------------------------------
+
+    /// Nothing without a key or with this turned off.
+    pub(crate) async fn checker(&self, route: Route) -> Option<Checker> {
+        let mode = self.settings().reputation;
+        let key = self.secret("service:virustotal").filter(|_| mode != Reputation::Off)?;
+        let http = self.client_for(route, "reputation").await.ok()?;
+        Some(Checker { http, key, upload: mode == Reputation::Upload, base: None })
+    }
+
+    pub async fn check_reputation_key(&self) -> Result<()> {
+        let key = self.secret("service:virustotal").ok_or(Error::Status(401))?;
+        let http = self.client_for(self.settings().route, "reputation").await?;
+        Checker { http, key, upload: false, base: None }.test().await
+    }
+
     pub async fn start_sign_in(&self, provider: &str) -> Result<SignIn> {
         if !providers::provider(provider)?.sign_in {
             return Err(Error::Invalid("this provider does not support that"));
@@ -329,7 +448,9 @@ impl Engine {
     pub async fn sign_in_storage(&self, destination: &str) -> Result<()> {
         let (tools, d) = self.storage_for(destination)?;
         let limit = Duration::from_secs(300);
-        tokio::time::timeout(limit, tools.sign_in(&d)).await.map_err(|_| Error::Network("nobody signed in".into()))?
+        // The app opens the page and offers it in case that does not work.
+        let show = |url: &str| self.emit(Event::SignInPage(url.into()));
+        tokio::time::timeout(limit, tools.sign_in(&d, show)).await.map_err(|_| Error::Network("nobody signed in".into()))?
     }
 
     pub async fn check_storage(&self, destination: &str) -> Result<()> {

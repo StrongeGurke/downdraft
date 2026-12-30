@@ -9,7 +9,8 @@ use crate::{
     schedule,
     secret::Vault,
     store::{State, Store},
-    torrent, usenet, Error, Result,
+    torrent::{self, seed},
+    usenet, video, Error, Result,
 };
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
@@ -53,6 +54,9 @@ pub struct NewDownload {
     pub airlock: bool,
     pub upload: Option<String>,
     pub incognito: bool,
+    /// Load the video of this page.
+    pub video: Option<VideoOptions>,
+    pub seed: Option<SeedRule>,
     #[serde(flatten)]
     pub secrets: Secrets,
 }
@@ -80,6 +84,9 @@ pub struct Probe {
     /// Contents of a torrent or NZB, and the file itself for adding it.
     pub files: Vec<FileEntry>,
     pub source: Option<String>,
+    /// A web page. There could be a video on it.
+    pub page: bool,
+    pub video: Option<video::Found>,
 }
 
 type Source = (SourceKind, Vec<u8>);
@@ -95,6 +102,11 @@ struct Running {
     last: (Instant, u64, u64),
     speed: f64,
     upload_speed: f64,
+}
+
+struct Seed {
+    live: Arc<seed::Live>,
+    cancel: CancellationToken,
 }
 
 pub(crate) struct Inner {
@@ -140,6 +152,8 @@ pub struct Engine {
     pub(crate) data: PathBuf,
     /// Supported file hosts per account and when they were asked for.
     pub(crate) hosts: Mutex<HashMap<String, Hosts>>,
+    seeds: Mutex<HashMap<Id, Seed>>,
+    pub(crate) streams: tokio::sync::OnceCell<Arc<crate::stream::Streams>>,
     /// Stands in for all providers in tests.
     #[cfg(test)]
     pub(crate) provider_base: Mutex<Option<String>>,
@@ -189,6 +203,8 @@ impl Engine {
             net,
             data,
             hosts: Mutex::default(),
+            seeds: Mutex::default(),
+            streams: tokio::sync::OnceCell::new(),
             #[cfg(test)]
             provider_base: Mutex::default(),
             saving: tokio::sync::Mutex::new(()),
@@ -197,6 +213,8 @@ impl Engine {
         });
         engine.check_schedules();
         engine.pump();
+        engine.forget_sources();
+        engine.pump_seeds();
         tokio::spawn(Self::tick_loop(Arc::downgrade(&engine)));
         Ok(engine)
     }
@@ -255,10 +273,45 @@ impl Engine {
             let new = NewDownload { source: Some(STANDARD.encode(&bytes)), url: String::new(), ..new.clone() };
             return Ok(self.probe_files(&make_item(new, 0, &settings)?.0, Some(bytes)));
         }
+        let (tools, duplicate) = (self.components_dir(), self.find_duplicate(&item.url));
+        let watch = |found: video::Found| {
+            let options = new.video.as_ref().unwrap_or(&settings.video);
+            let category = if options.quality == "audio" { "audio" } else { "video" };
+            Probe {
+                file_name: found.title.clone(),
+                total: found.size,
+                resumable: true,
+                kind: Kind::Video,
+                dir: settings.dir_for(category),
+                category: category.into(),
+                duplicate,
+                files: Vec::new(),
+                source: None,
+                page: true,
+                video: Some(found),
+            }
+        };
+        let look = || async { video::probe(&tools, &self.net, route, &settings, &http::parse_url(&item.url)?).await };
+        if item.kind == Kind::Video {
+            return look().await.map(watch);
+        }
         let client = self.client_for(route, "probe").await?;
         let spec = Spec::new(&item, &settings)?;
-        let mut resp = http::open_start(&client, &spec).await?;
+        let answer = http::open_start(&client, &spec).await;
+        // Many video pages turn away everything that is no browser.
+        if matches!(answer, Err(Error::Status(_))) && video::installed(&tools) {
+            if let Ok(found) = look().await {
+                return Ok(watch(found));
+            }
+        }
+        let mut resp = answer?;
         let meta = Meta::read(&resp, &spec.url);
+        if meta.page && video::installed(&tools) {
+            if let Ok(found) = look().await {
+                return Ok(watch(found));
+            }
+        }
+        let page = meta.page;
         let name = if meta.hls { hls::output_name(&meta.name) } else { meta.name };
         // A link to a torrent or NZB stands for its contents.
         let lower = name.to_ascii_lowercase();
@@ -287,6 +340,8 @@ impl Engine {
             duplicate: self.find_duplicate(&item.url),
             files: Vec::new(),
             source: None,
+            page,
+            video: None,
         })
     }
 
@@ -303,6 +358,8 @@ impl Engine {
             duplicate: self.find_duplicate(&item.url),
             files: item.files.clone(),
             source: source.map(|s| STANDARD.encode(s)),
+            page: false,
+            video: None,
         }
     }
 
@@ -321,6 +378,9 @@ impl Engine {
             let queue = n.queue.clone();
             let (mut item, source) = make_item(n, id, &i.settings)?;
             item.category = bundle_category(&i.settings, &item.files, &item.file_name);
+            if let Some(v) = &item.video {
+                item.category = if v.quality == "audio" { "audio" } else { "video" }.into();
+            }
             let rule = i.settings.category(&item.category);
             item.queue = queue.or(rule.and_then(|c| c.queue.clone())).unwrap_or_else(|| MAIN_QUEUE.into());
             if !i.queues.iter().any(|q| q.id == item.queue) {
@@ -503,6 +563,136 @@ impl Engine {
         self.resume(ids);
     }
 
+    // ---- sharing ----------------------------------------------------------
+
+    /// Starts sharing finished torrents as long as there are free places.
+    pub(crate) fn pump_seeds(&self) {
+        let i = self.lock();
+        let mut seeds = self.seeds.lock().unwrap();
+        for item in i.items.iter().filter(|x| x.seeding && x.status == Status::Completed) {
+            if seeds.len() >= i.settings.torrent.max_seeding.clamp(1, 50) || seeds.contains_key(&item.id) {
+                continue;
+            }
+            let (live, cancel) = (Arc::new(seed::Live::default()), CancellationToken::new());
+            live.uploaded.store(item.uploaded, Relaxed);
+            live.millis.store(item.seeded_ms, Relaxed);
+            seeds.insert(item.id, Seed { live: live.clone(), cancel: cancel.clone() });
+            let job = seed::Job {
+                item: item.clone(),
+                source: self.sources().join(format!("{}.torrent", item.id)),
+                settings: Arc::new(i.settings.clone()),
+                net: self.net.clone(),
+                route: i.settings.route_for(item),
+                live,
+                cancel,
+            };
+            let engine = self.me.clone();
+            self.runtime.spawn(async move {
+                let result = seed::run(&job).await;
+                let Some(engine) = engine.upgrade() else { return };
+                let again = matches!(result, Err(Error::Unprotected | Error::Network(_)));
+                engine.store_seed(job.item.id, &job.live, result.is_ok() || !again && !matches!(result, Err(Error::Cancelled)));
+                if again {
+                    tokio::select! {
+                        () = job.cancel.cancelled() => {}
+                        () = tokio::time::sleep(Duration::from_secs(60)) => {}
+                    }
+                }
+                engine.seeds.lock().unwrap().remove(&job.item.id);
+                engine.idle.notify_waiters();
+                engine.pump_seeds();
+            });
+        }
+    }
+
+    fn store_seed(&self, id: Id, live: &seed::Live, over: bool) {
+        self.update_item(id, |x| {
+            x.uploaded = live.uploaded.load(Relaxed);
+            x.seeded_ms = live.millis.load(Relaxed);
+            x.seeding &= !over;
+        });
+    }
+
+    /// Shares a finished torrent now or stops doing so.
+    pub async fn set_seeding(&self, ids: &[Id], on: bool) -> Result<()> {
+        for &id in ids {
+            let item = self.item(id)?;
+            if on {
+                let whole = item.kind == Kind::Torrent && item.files.iter().all(|f| f.selected);
+                if !whole || !item.path().exists() || !self.sources().join(format!("{id}.torrent")).is_file() {
+                    return Err(Error::Invalid("only complete torrents that are still in their folder can be shared"));
+                }
+                self.update_item(id, |x| {
+                    x.seeding = true;
+                    // Asked for explicitly, so it goes on until it is stopped.
+                    x.seed_rule = Some(SeedRule { mode: SeedMode::Always, ..SeedRule::default() });
+                });
+            } else {
+                self.update_item(id, |x| x.seeding = false);
+            }
+        }
+        if !on {
+            self.stop_seeds(ids).await;
+        }
+        self.pump_seeds();
+        Ok(())
+    }
+
+    async fn stop_seeds(&self, ids: &[Id]) {
+        for (id, s) in self.seeds.lock().unwrap().iter() {
+            if ids.contains(id) {
+                s.cancel.cancel();
+            }
+        }
+        let _ = tokio::time::timeout(Duration::from_secs(5), async {
+            while self.seeds.lock().unwrap().keys().any(|k| ids.contains(k)) {
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }
+        })
+        .await;
+    }
+
+    fn report_seeds(&self) {
+        let limit = self.lock().settings.torrent.upload_limit;
+        let seeds = self.seeds.lock().unwrap();
+        if seeds.is_empty() {
+            return;
+        }
+        let share = if limit == 0 { 0 } else { (limit / seeds.len() as u64).max(1) };
+        let list = seeds.iter().map(|(&id, s)| {
+            s.live.limit.store(share, Relaxed);
+            SeedProgress {
+                id,
+                speed: s.live.speed.load(Relaxed),
+                uploaded: s.live.uploaded.load(Relaxed),
+                peers: s.live.peers.load(Relaxed),
+            }
+        });
+        self.emit(Event::Seeds(list.collect()));
+    }
+
+    /// Whether a torrent that has just finished is to be shared.
+    fn wants_seeding(&self, settings: &Settings, item: &Item) -> bool {
+        if item.kind != Kind::Torrent || item.incognito || item.moved || !item.files.iter().all(|f| f.selected) {
+            return false;
+        }
+        let Ok(bytes) = std::fs::read(self.sources().join(format!("{}.torrent", item.id))) else { return false };
+        let Ok(t) = torrent::Torrent::parse(&bytes) else { return false };
+        let rule = seed::rule(settings, item, &t.trackers);
+        !seed::done(&rule, item.total.unwrap_or(0), item.uploaded, item.seeded_ms)
+    }
+
+    /// Torrent files stay for sharing, but not longer than their entry.
+    fn forget_sources(&self) {
+        let known: Vec<Id> = self.lock().items.iter().map(|x| x.id).collect();
+        for f in std::fs::read_dir(self.sources()).into_iter().flatten().flatten() {
+            let id = f.path().file_stem().and_then(|s| s.to_str()?.parse::<Id>().ok());
+            if id.is_some_and(|id| !known.contains(&id)) {
+                let _ = std::fs::remove_file(f.path());
+            }
+        }
+    }
+
     /// Files that describe a download are of no use once it is over.
     fn drop_sources(&self, id: Id) {
         for ext in ["torrent", "nzb", "done"] {
@@ -514,6 +704,7 @@ impl Engine {
     /// and then into the recycle bin.
     pub async fn remove(&self, ids: &[Id], delete_files: bool) -> Result<()> {
         self.stop_and_wait(ids).await;
+        self.stop_seeds(ids).await;
         let gone: Vec<Item> = {
             let mut i = self.lock();
             let (gone, keep) = std::mem::take(&mut i.items).into_iter().partition(|x| ids.contains(&x.id));
@@ -698,11 +889,19 @@ impl Engine {
             i.client = client;
         }
         self.limiter.set_rate(s.effective_limit());
+        // Sharing goes on with the new rules and above all the new route.
+        let (a, b) = (&s, &i.settings);
+        if (a.p2p_route, &a.vpn_interface, &a.proxy_url) != (b.p2p_route, &b.vpn_interface, &b.proxy_url)
+            || (&a.torrent.seed, &a.torrent.seed_sites, a.torrent.dht) != (&b.torrent.seed, &b.torrent.seed_sites, b.torrent.dht)
+        {
+            self.seeds.lock().unwrap().values().for_each(|x| x.cancel.cancel());
+        }
         i.settings = s.clone();
         i.dirty = true;
         drop(i);
         self.emit(Event::Settings(Box::new(s)));
         self.pump();
+        self.pump_seeds();
         Ok(())
     }
 
@@ -818,6 +1017,7 @@ impl Engine {
                 engine.settle(&mut engine.lock(), id, result);
                 engine.idle.notify_waiters();
                 engine.pump();
+                engine.pump_seeds();
                 let _ = engine.save(false).await;
             }
         });
@@ -899,6 +1099,7 @@ impl Engine {
         let running = i.running.remove(&id);
         let on_cancel = running.as_ref().map_or(Status::Paused, |r| r.on_cancel);
         i.dirty = true;
+        let settings = i.settings.clone();
         let Some(item) = i.item(id) else { return };
         if let Some(r) = &running {
             store_progress(item, &r.live);
@@ -921,12 +1122,17 @@ impl Engine {
                 }
                 item.segments.clear();
                 item.scan = out.scan;
+                item.report = out.report;
                 item.moved = out.moved;
                 // The file is there, even if its copy did not work out.
                 item.error = out.problem.as_ref().filter(|e| !matches!(e, Error::Cancelled)).map(failure);
                 item.completed_at.get_or_insert_with(now_ms);
                 item.status = Status::Completed;
-                self.drop_sources(id);
+                item.seeding = self.wants_seeding(&settings, item);
+                // Complete torrents can still be shared later.
+                if item.kind != Kind::Torrent || item.incognito || item.files.iter().any(|f| !f.selected) {
+                    self.drop_sources(id);
+                }
             }
             Err(Error::Cancelled) if item.completed_at.is_some() => item.status = Status::Completed,
             Err(Error::Cancelled) => item.status = on_cancel,
@@ -995,6 +1201,7 @@ impl Engine {
             }
             let Some(e) = me.upgrade() else { return };
             e.report_progress();
+            e.report_seeds();
             if last_check.elapsed() >= Duration::from_secs(1) {
                 e.check_schedules();
                 last_check = Instant::now();
@@ -1046,7 +1253,11 @@ impl Engine {
             r.speed += (bytes.saturating_sub(r.last.1) as f64 / secs - r.speed) * smooth;
             r.upload_speed += (sent.saturating_sub(r.last.2) as f64 / secs - r.upload_speed) * smooth;
             r.last = (now, bytes, sent);
-            let total = if item.kind == Kind::Hls { Some(r.live.estimate.load(Relaxed)).filter(|&t| t > 0) } else { item.total };
+            let total = if matches!(item.kind, Kind::Hls | Kind::Video) {
+                Some(r.live.estimate.load(Relaxed)).filter(|&t| t > 0)
+            } else {
+                item.total
+            };
             let (stage, mut percent) = r.live.stage();
             if stage == Stage::Connecting {
                 percent = Some(self.net.tor.progress()).filter(|&p| p > 0);
@@ -1115,6 +1326,8 @@ impl Engine {
                 i.forget(|_| true);
             }
         }
+        let seeds: Vec<Id> = self.seeds.lock().unwrap().keys().copied().collect();
+        self.stop_seeds(&seeds).await;
         self.net.tor.stop().await;
         self.save(true).await
     }
@@ -1219,6 +1432,7 @@ fn make_item(new: NewDownload, id: Id, settings: &Settings) -> Result<(Item, Opt
         airlock: new.airlock,
         upload: new.upload.filter(|u| !u.is_empty()),
         incognito: new.incognito,
+        seed_rule: new.seed,
         added_at: now_ms(),
         secrets: new.secrets,
         ..Item::default()
@@ -1263,7 +1477,14 @@ fn make_item(new: NewDownload, id: Id, settings: &Settings) -> Result<(Item, Opt
         if settings.privacy.strip_tracking {
             http::strip_tracking(&mut url);
         }
-        item.kind = if url.path().to_ascii_lowercase().ends_with(".m3u8") { Kind::Hls } else { Kind::Http };
+        item.video = new.video;
+        item.kind = if item.video.is_some() {
+            Kind::Video
+        } else if url.path().to_ascii_lowercase().ends_with(".m3u8") {
+            Kind::Hls
+        } else {
+            Kind::Http
+        };
         suggested = file::name_from_url(&url).unwrap_or_else(|| url.host_str().unwrap_or("").into());
         item.url = url.into();
     }

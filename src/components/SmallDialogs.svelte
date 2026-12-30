@@ -5,10 +5,11 @@
   import { t } from "../lib/i18n.svelte";
   import { queueName, store, type Dialog as Which } from "../lib/store.svelte";
   import ComponentCard from "./ComponentCard.svelte";
+  import Feeds from "./Feeds.svelte";
   import Dialog from "./Dialog.svelte";
   import Toggle from "./Toggle.svelte";
 
-  let { dialog }: { dialog: Extract<Which, { kind: "remove" | "url" | "countdown" | "component" | "risk" | "password" | "cloudDelete" }> } = $props();
+  let { dialog }: { dialog: Extract<Which, { kind: "remove" | "url" | "countdown" | "component" | "risk" | "password" | "cloudDelete" | "rename" | "feeds" }> } = $props();
   const d = untrack(() => dialog);
   const close = () => (store.dialog = null);
 
@@ -16,6 +17,8 @@
   let url = $state(d.kind === "url" ? (store.rows[d.id]?.url ?? "") : "");
   let username = $state("");
   let password = $state("");
+  let name = $state(d.kind === "rename" ? d.name : "");
+  let tags = $state(d.kind === "rename" ? d.tags.join(", ") : "");
   let seconds = $state(30);
   const actions = { none: "actNone", exit: "actExit", sleep: "actSleep", shutdown: "actShutdown" } as const;
 
@@ -48,8 +51,8 @@
     <ComponentCard id={d.id} oninstalled={() => (close(), d.then?.())} />
   </Dialog>
 {:else if d.kind === "risk"}
-  <Dialog title={t(d.risk === "disguised" ? "riskDisguised" : "riskProgram")} width={470} onclose={close} onsubmit={() => (store.run(api.openFile(d.id, true)), close())}>
-    <p>{t(d.risk === "disguised" ? "riskDisguisedBody" : "riskProgramBody", store.rows[d.id]?.fileName ?? "")}</p>
+  <Dialog title={t(({ disguised: "riskDisguised", flagged: "riskFlagged", program: "riskProgram" } as const)[d.risk])} width={470} onclose={close} onsubmit={() => (store.run(api.openFile(d.id, true)), close())}>
+    <p>{t(({ disguised: "riskDisguisedBody", flagged: "riskFlaggedBody", program: "riskProgramBody" } as const)[d.risk], store.rows[d.id]?.fileName ?? "")}</p>
     {#snippet footer()}
       <button class="btn danger">{t("openAnyway")}</button>
       <button type="button" class="btn main" data-focus onclick={close}>{t("cancel")}</button>
@@ -69,6 +72,14 @@
       <button type="button" class="btn" data-focus onclick={close}>{t("cancel")}</button>
       <button class="btn danger">{t("cloudDelete")}</button>
     {/snippet}
+  </Dialog>
+{:else if d.kind === "feeds"}
+  <Feeds account={d.account} />
+{:else if d.kind === "rename"}
+  <Dialog title={t("rename")} width={470} onclose={close} onsubmit={async () => (close(), await store.run(api.editLibrary(d.account, d.id, { name: name.trim() || d.name, tags: tags.split(",").map((x) => x.trim()).filter(Boolean) })), d.then())}>
+    <label class="field"><span>{t("name")}</span><input data-focus bind:value={name} /></label>
+    <label class="field"><span>{t("tags")}</span><input bind:value={tags} placeholder={t("tagsHint")} /></label>
+    {#snippet footer()}<button class="btn main">{t("save")}</button>{/snippet}
   </Dialog>
 {:else if d.kind === "url"}
   <Dialog title={t("changeUrl")} onclose={close} onsubmit={async () => { await store.run(api.setUrl(d.id, url)); await store.run(api.resume([d.id])); close(); }}>

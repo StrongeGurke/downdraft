@@ -1,9 +1,10 @@
 import { api } from "./api";
 import { linkName } from "./format";
 import { errorText, locale, t } from "./i18n.svelte";
-import type { Account, Component, EngineEvent, FinishAction, Item, NewDownload, Provider, Queue, Risk, Row, Service, Settings, Update } from "./types";
+import type { Account, Component, EngineEvent, FinishAction, Item, NewDownload, Provider, Queue, Risk, Row, SeedProgress, Service, Settings, Update } from "./types";
 
-export const HISTORY = 160;
+/** Seconds the graph shows. */
+export const HISTORY = 60;
 
 export type View = { kind: "status"; id: "all" | "active" | "unfinished" | "completed" | "failed" } | { kind: "category" | "queue" | "cloud"; id: string };
 export type Dialog =
@@ -17,6 +18,9 @@ export type Dialog =
   | { kind: "queue"; queue: Queue | null }
   | { kind: "remove"; ids: number[] }
   | { kind: "url"; id: number }
+  | { kind: "player"; account: string; name: string; reference: string }
+  | { kind: "rename"; account: string; id: string; name: string; tags: string[]; then: () => void }
+  | { kind: "feeds"; account: string }
   | { kind: "countdown"; queue: string; action: FinishAction };
 
 export interface Toast {
@@ -42,8 +46,13 @@ class Store {
   update = $state<Update>({ version: null, notes: "", ready: false, portable: false });
   /** Received bytes of components that are being installed. */
   installing = $state<Record<string, number>>({});
-  /** Downloads that have just finished, for the celebration in the list. */
-  fresh = $state<Record<number, true>>({});
+  /** Torrents that are being shared right now. */
+  seeds = $state.raw<Record<number, SeedProgress>>({});
+  /** The island is open. */
+  island = $state(false);
+  dropping = $state(false);
+  /** Where to sign in, in case the browser did not open. */
+  signInPage = $state("");
   view = $state<View>({ kind: "status", id: "all" });
   query = $state("");
   selection = $state<number[]>([]);
@@ -54,17 +63,23 @@ class Store {
   asking = $state(false);
   /** Total speed samples, newest last. Replaced as a whole on every tick. */
   history = $state.raw<number[]>(Array(HISTORY).fill(0));
+  /** Bytes written per second, next to the ones received. */
+  disk = $state.raw<number[]>(Array(HISTORY).fill(0));
+  peak = $state(0);
+  /** Speed and the like as shown: they change once per second and rest in between. */
+  now = $state.raw({ speed: 0, disk: 0, up: 0 });
   histories = $state.raw<Record<number, number[]>>({});
 
   #consentVersion = 1;
   #asked: ((agreed: boolean) => void) | null = null;
-  #lastTick = 0;
+  #written = 0;
   #toast = 0;
 
   all = $derived(Object.values(this.rows));
   active = $derived(this.all.filter((r) => r.status === "active"));
   speed = $derived(this.active.reduce((sum, r) => sum + r.speed, 0));
-  uploadSpeed = $derived(this.active.reduce((sum, r) => sum + r.uploadSpeed, 0));
+  uploadSpeed = $derived(this.active.reduce((sum, r) => sum + r.uploadSpeed, 0) + Object.values(this.seeds).reduce((sum, s) => sum + s.speed, 0));
+  seeding = $derived(this.all.filter((r) => r.seeding && r.status === "completed"));
   remaining = $derived.by(() => {
     if (!this.active.length || !this.speed || this.active.some((r) => !r.total)) return null;
     return this.active.reduce((sum, r) => sum + r.total! - r.downloaded, 0) / this.speed;
@@ -95,7 +110,7 @@ class Store {
       api.listen<Update>("update", (u) => (this.update = u)),
       api.listen("added", () => this.toast(t("tStarted"), "good")),
     ]);
-    setInterval(() => this.#idleTick(), 250);
+    setInterval(() => this.#sample(), 1000);
     this.ready = true;
     if (!this.settings.welcomed) this.dialog = { kind: "welcome" };
   }
@@ -132,10 +147,11 @@ class Store {
         this.selection = this.selection.filter((id) => id !== e.data);
         break;
       case "progress": {
-        const histories: Record<number, number[]> = {};
         for (const p of e.data) {
           const row = this.rows[p.id];
           if (!row || row.status !== "active") continue;
+          // Checked data jumps ahead without having been written.
+          if (p.stage === "transfer") this.#written += Math.min(p.speed, Math.max(0, p.downloaded - row.downloaded));
           row.downloaded = p.downloaded;
           row.total = p.total;
           row.speed = p.speed;
@@ -146,12 +162,17 @@ class Store {
           row.uploadSpeed = p.uploadSpeed;
           row.uploaded = p.uploaded;
           if (p.files.length === row.files.length) p.files.forEach((done, i) => (row.files[i].done = done));
-          histories[p.id] = push(this.histories[p.id], p.speed);
         }
-        this.histories = histories;
-        this.#sample();
         break;
       }
+      case "seeds":
+        this.seeds = Object.fromEntries(e.data.map((s) => [s.id, s]));
+        for (const s of e.data) if (this.rows[s.id]) this.rows[s.id].uploaded = s.uploaded;
+        break;
+      case "signInPage":
+        this.signInPage = e.data;
+        this.toast(t("tSignIn"), "info", { label: t("openPage"), run: () => this.run(api.openUrl(e.data)) });
+        break;
       case "queues":
         this.queues = e.data;
         if (this.view.kind === "queue" && !e.data.some((q) => q.id === this.view.id)) this.view = { kind: "status", id: "all" };
@@ -163,8 +184,6 @@ class Store {
         const row = this.rows[e.data.id];
         if (!row) break;
         if (e.data.ok) {
-          this.fresh[row.id] = true;
-          setTimeout(() => delete this.fresh[row.id], 1600);
           const here = !row.moved && row.kind !== "remote";
           this.toast(t("tDone", row.fileName), "good", here ? { label: t("open"), run: () => this.open(row.id) } : undefined);
         } else this.toast(t("tFailed", row.fileName), "bad", this.remedy(row));
@@ -183,13 +202,18 @@ class Store {
   }
 
   #sample() {
-    this.#lastTick = performance.now();
+    const [disk, up] = [this.#written, this.uploadSpeed];
+    this.#written = 0;
+    if (!this.active.length) this.peak = 0;
+    // Nothing to draw while nothing happens.
+    if (!this.speed && !disk && !up && !this.now.up && !this.history.some((v) => v)) return;
+    this.now = { speed: this.speed, disk, up };
+    this.peak = Math.max(this.peak, this.speed);
     this.history = push(this.history, this.speed);
-  }
-
-  /** Lets the graph run out when no progress is reported any more. */
-  #idleTick() {
-    if (performance.now() - this.#lastTick > 600 && this.history.some((v) => v > 0)) this.#sample();
+    this.disk = push(this.disk, disk);
+    const histories: Record<number, number[]> = {};
+    for (const r of this.active) histories[r.id] = push(this.histories[r.id], r.speed);
+    this.histories = histories;
   }
 
   #offerClipboard(urls: string[]) {
@@ -254,14 +278,22 @@ class Store {
   }
 
   toast(text: string, tone: Toast["tone"] = "info", action?: Toast["action"]) {
-    const id = ++this.#toast;
-    const life = action ? 8000 : 4500;
-    this.toasts = [...this.toasts.slice(-3), { id, text, tone, action, life }];
-    setTimeout(() => this.dismiss(id), life);
+    this.toasts = [...this.toasts.slice(-4), { id: ++this.#toast, text, tone, action, life: action ? 7000 : 3200 }];
+    if (this.toasts.length === 1) this.#show();
+  }
+
+  #timer = 0;
+  /** The island shows one message after the other. */
+  #show() {
+    clearTimeout(this.#timer);
+    const first = this.toasts[0];
+    if (first) this.#timer = window.setTimeout(() => this.dismiss(first.id), this.toasts.length > 1 ? Math.min(first.life, 2600) : first.life);
   }
 
   dismiss(id: number) {
+    const current = this.toasts[0]?.id === id;
     this.toasts = this.toasts.filter((x) => x.id !== id);
+    if (current) this.#show();
   }
 
   /** Runs a command and shows a problem instead of losing it. */

@@ -3,12 +3,15 @@
   import { errorText, t } from "../../lib/i18n.svelte";
   import { int, store } from "../../lib/store.svelte";
   import type { NewsServer, Settings } from "../../lib/types";
+  import CloudFirst from "../CloudFirst.svelte";
   import ComponentCard from "../ComponentCard.svelte";
+  import SeedRule from "../SeedRule.svelte";
   import Icon from "../Icon.svelte";
   import Toggle from "../Toggle.svelte";
 
   const s = $derived(store.settings);
   const torrent = (patch: Partial<Settings["torrent"]>) => store.change({ torrent: { ...s.torrent, ...patch } });
+  const sites = (i: number, site: Settings["torrent"]["seedSites"][number]) => torrent({ seedSites: s.torrent.seedSites.map((x, n) => (n === i ? site : x)) });
   const usenet = (patch: Partial<Settings["usenet"]>) => store.change({ usenet: { ...s.usenet, ...patch } });
   const server = (id: string, patch: Partial<NewsServer>) => usenet({ servers: s.usenet.servers.map((x) => (x.id === id ? { ...x, ...patch } : x)) });
   const addServer = () => usenet({ servers: [...s.usenet.servers, { id: crypto.randomUUID(), host: "", port: 563, tls: true, username: "", connections: 10, backup: false, enabled: true }] });
@@ -28,6 +31,7 @@
 <div class={["card", !store.consented && "warn"]}>
   <div class="cardhead"><Icon name={store.consented ? "shield-check" : "shield-alert"} /><b>{t(store.consented ? "consentGiven" : "consentMissing")}</b><button type="button" class="btn" onclick={() => (store.consented ? store.run(api.openUrl("https://github.com/StrongeGurke/downdraft/blob/main/DISCLAIMER.md")) : store.consent())}>{t("review")}</button></div>
 </div>
+<CloudFirst />
 <h3>{t("torrent")}</h3>
 <Toggle label={t("dht")} hint={t("dhtHint")} checked={s.torrent.dht} onchange={(dht) => torrent({ dht })} />
 <Toggle label={t("giveBack")} hint={t("giveBackHint")} checked={s.torrent.upload} onchange={(upload) => torrent({ upload })} />
@@ -36,6 +40,21 @@
   <label class="field"><span>{t("peers")}</span><input type="number" min="5" max="500" value={s.torrent.peers} onchange={(e) => torrent({ peers: int(e, 5, 500) })} /></label>
 </div>
 <div class="cardhead"><span class="grow hint">{t("defaultAppHint")}</span><button type="button" class="btn" onclick={() => store.run(api.chooseDefaults())}>{t("defaultApp")}</button></div>
+
+<h3>{t("seedTitle")}</h3>
+<SeedRule label={t("seedAfter")} rule={s.torrent.seed} onchange={(seed) => torrent({ seed })} />
+{#each s.torrent.seedSites as site, i (i)}
+  <div class="card">
+    <div class="pick">
+      <input aria-label={t("seedSite")} value={site.host} placeholder="tracker.example.org" spellcheck="false" onchange={(e) => sites(i, { ...site, host: e.currentTarget.value.trim() })} />
+      <button type="button" class="icon" title={t("remove")} aria-label={t("remove")} onclick={() => torrent({ seedSites: s.torrent.seedSites.filter((_, n) => n !== i) })}><Icon name="trash-2" /></button>
+    </div>
+    <SeedRule label={t("seedAfter")} rule={site.rule} onchange={(rule) => sites(i, { ...site, rule })} />
+  </div>
+{/each}
+<button type="button" class="btn" onclick={() => torrent({ seedSites: [...s.torrent.seedSites, { host: "", rule: { mode: "always", ratio: 1, hours: 24 } }] })}><Icon name="plus" />{t("seedAddSite")}</button>
+<label class="field"><span>{t("maxSeeding")}</span><input type="number" min="1" max="50" value={s.torrent.maxSeeding} onchange={(e) => torrent({ maxSeeding: int(e, 1, 50) })} /></label>
+<p class="hint">{t("seedHint")}</p>
 
 <h3>{t("usenet")}</h3>
 {#each s.usenet.servers as x (x.id)}
