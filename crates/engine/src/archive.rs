@@ -224,7 +224,7 @@ pub async fn extract(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -260,7 +260,7 @@ mod tests {
     }
 
     /// Tests that need 7-Zip must not pass silently on the build server.
-    fn tool() -> Option<PathBuf> {
+    pub(crate) fn tool() -> Option<PathBuf> {
         let found = find(Path::new(""));
         assert!(found.is_some() || std::env::var_os("CI").is_none(), "the build server needs 7-Zip");
         found
@@ -294,7 +294,7 @@ mod tests {
     }
 
     /// A zip file without compression, with `(name, unix mode, contents)`.
-    fn zip(entries: &[(&str, u32, &str)]) -> Vec<u8> {
+    pub(crate) fn zip(entries: &[(&str, u32, &str)]) -> Vec<u8> {
         let crc = |d: &[u8]| {
             !d.iter().fold(!0u32, |c, &b| (0..8).fold(c ^ u32::from(b), |c, _| (c >> 1) ^ (0xedb8_8320 & (c & 1).wrapping_neg())))
         };

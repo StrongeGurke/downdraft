@@ -399,7 +399,13 @@ async fn unpack(ctx: &Ctx, item: &Item, category: &str, path: PathBuf, out: &mut
         return path;
     };
     let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    let into = dir.join(file::unique_name(dir, &stem, |_| false));
+    let into = match claim_folder(dir, &stem) {
+        Ok(into) => into,
+        Err(e) => {
+            out.problem = Some(Error::Io(e));
+            return path;
+        }
+    };
     let password = Some(item.secrets.password.as_str()).filter(|p| !p.is_empty());
     let limits = &ctx.settings.extract_limits;
     let done = ctx.cancellable(archive::extract(&tool, &path, &into, password, limits, &ctx.live)).await;
@@ -409,8 +415,9 @@ async fn unpack(ctx: &Ctx, item: &Item, category: &str, path: PathBuf, out: &mut
         out.problem = Some(e);
         return path;
     }
-    // What was inside could not be looked at before. Whatever fails the check,
-    // or cannot be checked, does not stay.
+    // What was inside could not be looked at before. What the scanner objects
+    // to, or was stopped from checking, does not stay. Without a working
+    // scanner the files stay, like any download.
     if ctx.settings.scan != crate::ScanMode::Off {
         ctx.live.set_stage(Stage::Scanning);
         let found = ctx.cancellable(scan::scan(&into)).await;
@@ -423,8 +430,7 @@ async fn unpack(ctx: &Ctx, item: &Item, category: &str, path: PathBuf, out: &mut
             Err(e) => Some(e),
         };
         if problem.is_some() {
-            let _ = std::fs::remove_dir_all(&into);
-            out.problem = problem;
+            out.problem = if discard(&into).await { problem } else { Some(Error::Invalid(LEFT_BEHIND)) };
             return path;
         }
     }
@@ -434,6 +440,34 @@ async fn unpack(ctx: &Ctx, item: &Item, category: &str, path: PathBuf, out: &mut
         return into;
     }
     path
+}
+
+const LEFT_BEHIND: &str = "the unpacked files failed the virus check and could not be deleted, delete their folder yourself";
+
+/// Makes a new folder for the contents of an archive. Only a folder made here
+/// may be deleted again, never one that another download or the user has.
+fn claim_folder(dir: &Path, stem: &str) -> std::io::Result<PathBuf> {
+    for _ in 0..100 {
+        let into = dir.join(file::unique_name(dir, stem, |_| false));
+        match std::fs::create_dir(&into) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            made => return made.map(|()| into),
+        }
+    }
+    Err(std::io::ErrorKind::AlreadyExists.into())
+}
+
+/// Deletes unpacked files that must not stay, without following links out of
+/// the folder. A scanner or the unpacker may hold one for a moment. Says
+/// whether they are gone.
+async fn discard(into: &Path) -> bool {
+    for attempt in 1..=5 {
+        if std::fs::remove_dir_all(into).is_ok() || !into.exists() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(200 * attempt)).await;
+    }
+    false
 }
 
 /// Asks VirusTotal, for bundles about the files that could do harm. Without an
@@ -780,4 +814,109 @@ async fn flush(s: &Shared, i: usize, buf: &mut Vec<u8>) -> Result<()> {
     *buf = data;
     buf.clear();
     Ok(())
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use crate::{Engine, NewDownload, ScanMode, Status};
+    use std::{
+        io::{BufRead, BufReader, Write},
+        os::windows::fs::OpenOptionsExt,
+    };
+
+    /// Answers every request with the same file.
+    fn serve(body: Vec<u8>) -> String {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/dd-test-infected.zip", server.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut peer in server.incoming().flatten() {
+                let mut lines = BufReader::new(peer.try_clone().unwrap()).lines();
+                while lines.next().is_some_and(|l| l.is_ok_and(|l| !l.is_empty())) {}
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = peer.write_all(head.as_bytes()).and_then(|()| peer.write_all(&body));
+            }
+        });
+        address
+    }
+
+    /// The scanner is stood in for by `scan::scan`, which in tests objects to
+    /// folders of this name: a real sample would be caught in the archive.
+    #[tokio::test]
+    async fn a_threat_inside_an_archive_removes_only_what_was_unpacked() {
+        if crate::archive::tests::tool().is_none() {
+            return;
+        }
+        let d = tempfile::tempdir().unwrap();
+        let dl = d.path().join("dl");
+        let mine = dl.join("dd-test-infected");
+        std::fs::create_dir_all(&mine).unwrap();
+        std::fs::write(mine.join("mine.txt"), "keep me").unwrap();
+
+        let engine = Engine::start(d.path().join("state.json"), dl.clone()).unwrap();
+        let mut settings = engine.settings();
+        settings.use_system_proxy = false;
+        settings.scan = ScanMode::default();
+        assert!(settings.scan != ScanMode::Off);
+        let archives = settings.categories.iter_mut().find(|c| c.id == "archive").unwrap();
+        archives.after = AfterAction::Extract;
+        engine.set_settings(settings).unwrap();
+
+        let zip = crate::archive::tests::zip(&[("inside.txt", 0o100_644, "payload")]);
+        let url = serve(zip.clone());
+        let id = engine.add(vec![NewDownload { url, ..Default::default() }], true).unwrap()[0];
+        let start = std::time::Instant::now();
+        let item = loop {
+            let item = engine.item(id).unwrap();
+            if matches!(item.status, Status::Completed | Status::Failed) {
+                break item;
+            }
+            assert!(start.elapsed() < Duration::from_secs(120), "{item:?}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+
+        assert_eq!(item.scan, Some(ScanState::Threat), "{item:?}");
+        assert_eq!(item.error.as_ref().unwrap().code, "threat", "{item:?}");
+        assert_eq!(std::fs::read(item.path()).unwrap(), zip, "the archive itself stays");
+        assert!(!dl.join("dd-test-infected (1)").exists(), "the unpacked files stayed");
+        assert_eq!(std::fs::read_to_string(mine.join("mine.txt")).unwrap(), "keep me");
+    }
+
+    #[test]
+    fn every_unpacking_gets_a_folder_of_its_own() {
+        let d = tempfile::tempdir().unwrap();
+        let first = claim_folder(d.path(), "a").unwrap();
+        let second = claim_folder(d.path(), "a").unwrap();
+        assert!(first != second && first.is_dir() && second.is_dir());
+    }
+
+    #[tokio::test]
+    async fn discarding_stays_inside_and_admits_what_it_cannot_delete() {
+        let d = tempfile::tempdir().unwrap();
+        let (into, outside) = (d.path().join("unpacked"), d.path().join("outside"));
+        std::fs::create_dir_all(into.join("deep")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("precious.txt"), "x").unwrap();
+        let locked_down = into.join("deep").join("read-only.exe");
+        std::fs::write(&locked_down, "x").unwrap();
+        let mut rights = std::fs::metadata(&locked_down).unwrap().permissions();
+        rights.set_readonly(true);
+        std::fs::set_permissions(&locked_down, rights).unwrap();
+        let junction = std::process::Command::new("cmd")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(into.join("way-out"))
+            .arg(&outside)
+            .output()
+            .unwrap();
+        assert!(junction.status.success(), "{junction:?}");
+
+        let held = into.join("held.bin");
+        std::fs::write(&held, "x").unwrap();
+        // Shared with nobody, so it cannot be deleted while open.
+        let handle = std::fs::OpenOptions::new().read(true).share_mode(0).open(&held).unwrap();
+        assert!(!discard(&into).await);
+        drop(handle);
+        assert!(discard(&into).await);
+        assert!(!into.exists() && outside.join("precious.txt").exists());
+    }
 }

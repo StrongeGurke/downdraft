@@ -20,6 +20,11 @@ pub fn scanner() -> Option<PathBuf> {
 }
 
 pub async fn scan(path: &Path) -> ScanState {
+    // Tests of what happens after a detection cannot use a real sample.
+    #[cfg(test)]
+    if path.is_dir() && path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("dd-test-infected")) {
+        return ScanState::Threat;
+    }
     let Some(tool) = scanner() else { return ScanState::Unknown };
     let state = run(&tool, path, true).await;
     if state == ScanState::Threat {
