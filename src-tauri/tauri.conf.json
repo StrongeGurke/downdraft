@@ -3,29 +3,13 @@
   "productName": "Downdraft",
   "identifier": "io.github.strongegurke.downdraft",
   "build": {
-    "beforeDevCommand": "npm run dev",
-    "devUrl": "http://localhost:5183",
-    "beforeBuildCommand": "npm run build",
-    "frontendDist": "../dist"
+    "frontendDist": "../player"
   },
   "app": {
-    "windows": [
-      {
-        "label": "main",
-        "title": "Downdraft",
-        "width": 1120,
-        "height": 740,
-        "minWidth": 760,
-        "minHeight": 520,
-        "center": true,
-        "decorations": false,
-        "visible": false,
-        "create": false,
-        "dragDropEnabled": false
-      }
-    ],
+    "withGlobalTauri": true,
+    "windows": [],
     "security": {
-      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost http://127.0.0.1:*; media-src blob: http://127.0.0.1:*; worker-src blob:; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost http://127.0.0.1:*; media-src blob: http://127.0.0.1:*; worker-src blob:; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'"
     }
   },
   "bundle": {

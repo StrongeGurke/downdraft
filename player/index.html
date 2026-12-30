@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width" />
+  <title>Downdraft</title>
+  <link rel="stylesheet" href="player.css" />
+  <script src="hls.js" defer></script>
+  <script src="player.js" type="module"></script>
+  <main>
+    <video controls playsinline></video>
+    <p id="note" role="status"></p>
+  </main>
+  <footer>
+    <label id="quality" hidden><span></span><select></select></label>
+    <label id="audio" hidden><span></span><select></select></label>
+    <label id="subtitle" hidden><span></span><select></select></label>
+    <button type="button" id="other"></button>
+  </footer>
+</html>

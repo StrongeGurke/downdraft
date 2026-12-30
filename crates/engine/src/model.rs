@@ -463,7 +463,6 @@ pub struct Item {
     pub error: Option<Failure>,
     pub added_at: i64,
     pub completed_at: Option<i64>,
-    #[serde(skip_deserializing)]
     pub stage: Stage,
     #[serde(skip)]
     pub secrets: Secrets,

@@ -1,24 +1,12 @@
 //! Keeps the app up to date without asking. New versions are fetched in the
 //! background and installed when the app ends or has nothing to do.
 
-use crate::{quit_with, App};
+use crate::{quit_with, window, App};
 use downdraft_engine::{Error, Result, Status};
-use serde::Serialize;
+use downdraft_ui::protocol::{Line, UpdateState};
 use std::{path::PathBuf, sync::Mutex, time::Duration};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
-
-#[derive(Debug, Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateState {
-    /// A newer version, if there is one.
-    pub version: Option<String>,
-    pub notes: String,
-    /// Downloaded and verified.
-    pub ready: bool,
-    /// Without an installation there is nothing to replace.
-    pub portable: bool,
-}
 
 #[derive(Default)]
 pub struct Updates {
@@ -93,7 +81,7 @@ pub async fn check(app: &AppHandle) -> Result<UpdateState> {
             portable: false,
         };
         *updates.state.lock().unwrap() = new;
-        let _ = app.emit("update", state(app));
+        window::update(app, Line::Update(state(app)));
     };
     publish(false);
     if !is_portable() {
@@ -138,7 +126,7 @@ pub fn run(app: AppHandle) {
                     since = if check(&app).await.is_ok() { Duration::ZERO } else { PERIOD - Duration::from_secs(3600) };
                 }
                 let busy = s.engine.items().iter().any(|i| matches!(i.status, Status::Active | Status::Queued));
-                let quiet = !busy && app.get_webview_window("main").is_none();
+                let quiet = !busy && !window::is_open(&app) && app.webview_windows().is_empty();
                 idle = if quiet { idle + 1 } else { 0 };
                 if idle >= 2 && s.updates.state.lock().unwrap().ready {
                     quit_with(&app, After::RestartHidden);

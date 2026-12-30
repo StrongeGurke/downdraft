@@ -187,6 +187,7 @@ impl Engine {
         if !queues.iter().any(|q| q.id == MAIN_QUEUE) {
             queues.insert(0, Queue::default());
         }
+        items.iter_mut().for_each(|i| i.stage = Stage::Transfer);
         for i in items.iter_mut().filter(|i| i.status == Status::Active) {
             i.status = Status::Queued;
             recover(i, &settings);

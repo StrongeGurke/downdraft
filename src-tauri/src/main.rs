@@ -4,9 +4,12 @@ mod bridge;
 mod commands;
 mod native;
 mod platform;
+mod player;
 mod updates;
+mod window;
 
 use downdraft_engine::{risk, AfterAction, BrowserRule, Engine, Event, NewDownload, Status};
+use downdraft_ui::{protocol::Line, text};
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -15,101 +18,20 @@ use tauri::{
     async_runtime::JoinHandle,
     menu::{Menu, MenuBuilder, MenuItemBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    window::{ProgressBarState, ProgressBarStatus},
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, WebviewWindowBuilder, WindowEvent, Wry,
+    AppHandle, Manager, RunEvent, Wry,
 };
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 use updates::{After, Updates};
+use window::{show, tell};
 
 pub struct App {
     pub engine: Arc<Engine>,
     pub data: PathBuf,
     pub updates: Updates,
-    window: Mutex<Window>,
+    pub window: Mutex<window::Window>,
+    pub playing: player::Slot,
     bridge: Mutex<Option<JoinHandle<()>>>,
-}
-
-/// The window only exists while it is open, because an idle web view needs far
-/// more memory than everything else.
-#[derive(Default)]
-struct Window {
-    opening: bool,
-    /// The page has loaded and listens to events.
-    ready: bool,
-    /// Events the page still has to hear about.
-    waiting: Vec<(&'static str, serde_json::Value)>,
-    place: Option<(PhysicalPosition<i32>, PhysicalSize<u32>, bool)>,
-}
-
-pub fn show_window(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        // The page shows a new window itself as soon as it is drawn.
-        if app.state::<App>().window.lock().unwrap().ready {
-            let _ = w.unminimize();
-            let _ = w.show();
-            let _ = w.set_focus();
-        }
-        return;
-    }
-    {
-        let state = app.state::<App>();
-        let mut window = state.window.lock().unwrap();
-        if std::mem::replace(&mut window.opening, true) {
-            return;
-        }
-        window.ready = false;
-    }
-    let app = app.clone();
-    // Creating a window inside of an event handler would block forever.
-    tauri::async_runtime::spawn(async move {
-        let state = app.state::<App>();
-        let mut b = match WebviewWindowBuilder::from_config(&app, &app.config().app.windows[0]) {
-            Ok(b) => b,
-            Err(_) => return state.window.lock().unwrap().opening = false,
-        };
-        if std::env::var_os("DOWNDRAFT_DATA").is_some() {
-            b = b.data_directory(state.data.join("webview"));
-        }
-        let built = b.build();
-        let place = state.window.lock().unwrap().place;
-        if let (Ok(w), Some((position, size, maximized))) = (&built, place) {
-            let _ = w.set_size(size);
-            let _ = w.set_position(position);
-            if maximized {
-                let _ = w.maximize();
-            }
-        }
-        state.window.lock().unwrap().opening = false;
-    });
-}
-
-/// Sends an event to the page, or keeps it until there is one.
-pub fn tell(app: &AppHandle, event: &'static str, payload: impl serde::Serialize) {
-    let state = app.state::<App>();
-    let mut window = state.window.lock().unwrap();
-    let Ok(payload) = serde_json::to_value(payload) else { return };
-    if window.ready {
-        let _ = app.emit(event, payload);
-    } else {
-        // Only the latest clipboard contents are of interest.
-        window.waiting.retain(|(e, _)| *e != event || event != "clipboard");
-        window.waiting.push((event, payload));
-    }
-}
-
-/// The page is drawn and listening.
-pub fn window_ready(app: &AppHandle) {
-    let waiting = {
-        let state = app.state::<App>();
-        let mut window = state.window.lock().unwrap();
-        window.ready = true;
-        std::mem::take(&mut window.waiting)
-    };
-    show_window(app);
-    for (event, payload) in waiting {
-        let _ = app.emit(event, payload);
-    }
 }
 
 pub fn quit(app: &AppHandle) {
@@ -121,9 +43,7 @@ pub fn quit(app: &AppHandle) {
 pub fn quit_with(app: &AppHandle, after: After) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Some(w) = app.get_webview_window("main") {
-            let _ = w.hide();
-        }
+        window::close(&app).await;
         let state = app.state::<App>();
         let _ = state.engine.shutdown().await;
         let _ = std::fs::remove_file(bridge::address_file(&state.data));
@@ -154,13 +74,13 @@ pub fn offer(app: &AppHandle, downloads: Vec<NewDownload>, caught: bool) -> bool
         BrowserRule::Start => false,
         BrowserRule::Default => settings.confirm_browser,
     };
-    let offers: Vec<_> = downloads.iter().map(commands::Offer::from).collect();
+    let offers = downloads.clone();
     // Whatever cannot simply be started needs a decision, too.
     if ask || engine.add(downloads, true).is_err() {
-        show_window(app);
-        tell(app, "offer", offers);
+        show(app);
+        tell(app, Line::Offer(offers));
     } else {
-        tell(app, "added", ());
+        window::update(app, Line::Added);
     }
     true
 }
@@ -199,52 +119,31 @@ fn forward_events(app: AppHandle, engine: Arc<Engine>) {
     let mut rx = engine.subscribe();
     tauri::async_runtime::spawn(async move {
         use tokio::sync::broadcast::error::RecvError;
-        let idle = || !engine.items().iter().any(|i| i.status == Status::Active);
         loop {
             let event = match rx.recv().await {
                 Ok(e) => e,
                 Err(RecvError::Lagged(_)) => {
-                    let _ = app.emit("resync", ());
+                    window::update(&app, Line::Resync);
                     continue;
                 }
                 Err(RecvError::Closed) => return,
             };
             match &event {
-                Event::Progress(list) => {
-                    let known: Vec<_> = list.iter().filter_map(|p| Some((p.downloaded, p.total?))).collect();
-                    let (done, total) = known.iter().fold((0, 0), |a, p| (a.0 + p.0, a.1 + p.1));
-                    set_taskbar(&app, (total > 0).then(|| done * 100 / total));
-                }
-                Event::Finished { id, ok } => {
-                    if idle() {
-                        set_taskbar(&app, None);
-                    }
-                    finished(&app, &engine, *id, *ok);
-                }
-                Event::Item(_) if idle() => set_taskbar(&app, None),
+                Event::Finished { id, ok } => finished(&app, &engine, *id, *ok),
                 Event::SignInPage(url) => {
                     let _ = app.opener().open_url(url, None::<&str>);
                 }
                 Event::QueueDone { .. } => {
-                    show_window(&app);
-                    tell(&app, "engine", &event);
+                    show(&app);
+                    tell(&app, Line::Engine(Box::new(event)));
                     continue;
                 }
                 _ => {}
             }
             // A closed window loads everything when it opens again.
-            if app.get_webview_window("main").is_some() {
-                let _ = app.emit("engine", &event);
-            }
+            window::update(&app, Line::Engine(Box::new(event)));
         }
     });
-}
-
-fn set_taskbar(app: &AppHandle, percent: Option<u64>) {
-    if let Some(w) = app.get_webview_window("main") {
-        let status = if percent.is_some() { ProgressBarStatus::Normal } else { ProgressBarStatus::None };
-        let _ = w.set_progress_bar(ProgressBarState { status: Some(status), progress: percent });
-    }
 }
 
 fn finished(app: &AppHandle, engine: &Engine, id: u64, ok: bool) {
@@ -262,19 +161,13 @@ fn finished(app: &AppHandle, engine: &Engine, id: u64, ok: bool) {
             _ => Ok(()),
         };
     }
-    let focused = app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false));
-    if !settings.notifications || focused {
+    if !settings.notifications || window::has_focus(app) {
         return;
     }
-    let title = match (ok, settings.language.as_str()) {
-        (true, "de") => "Download abgeschlossen",
-        (true, _) => "Download complete",
-        (false, "de") => "Download fehlgeschlagen",
-        (false, _) => "Download failed",
-    };
-    let mut n = app.notification().builder().title(title);
+    let mut n = app.notification().builder().title(text::t(if ok { "nDone" } else { "nFailed" }));
     if !settings.privacy.private_notifications && !item.incognito {
-        n = n.body(item.file_name);
+        let reason = item.error.filter(|_| !ok).map(|e| text::failure(&e.code, &e.message));
+        n = n.body([Some(item.file_name), reason].into_iter().flatten().collect::<Vec<_>>().join("\n"));
     }
     let _ = n.show();
 }
@@ -293,7 +186,9 @@ fn tray_menu(app: &AppHandle, language: &str) -> tauri::Result<Menu<Wry>> {
         .build()
 }
 
-pub fn translate_tray(app: &AppHandle, language: &str) {
+/// Everything outside of the window that is written in the user's language.
+pub fn translate(app: &AppHandle, language: &str) {
+    text::set_language(language);
     if let (Some(tray), Ok(menu)) = (app.tray_by_id(TRAY), tray_menu(app, language)) {
         let _ = tray.set_menu(Some(menu));
     }
@@ -309,7 +204,7 @@ fn build_tray(app: &AppHandle, language: &str) -> tauri::Result<()> {
         let engine = &app.state::<App>().engine;
         let with = |s: &[Status]| engine.items().iter().filter(|i| s.contains(&i.status)).map(|i| i.id).collect::<Vec<_>>();
         match e.id().as_ref() {
-            "show" => show_window(app),
+            "show" => show(app),
             "resume" => engine.resume(&with(&[Status::Paused, Status::Failed])),
             "pause" => engine.pause(&with(&[Status::Active, Status::Queued])),
             "quit" => quit(app),
@@ -318,7 +213,7 @@ fn build_tray(app: &AppHandle, language: &str) -> tauri::Result<()> {
     })
     .on_tray_icon_event(|tray, e| {
         if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
-            show_window(tray.app_handle());
+            show(tray.app_handle());
         }
     })
     .build(app)?;
@@ -331,7 +226,7 @@ fn started(app: &AppHandle, args: &[String]) {
     if !new.is_empty() {
         offer(app, new, false);
     } else if !args.iter().any(|a| a == "--hidden") {
-        show_window(app);
+        show(app);
     }
 }
 
@@ -345,8 +240,10 @@ fn setup(app: &AppHandle, data: PathBuf) -> Result<(), Box<dyn std::error::Error
         data,
         updates: Updates::default(),
         window: Mutex::default(),
+        playing: Mutex::default(),
         bridge: Mutex::default(),
     });
+    text::set_language(&engine.settings().language);
     build_tray(app, &engine.settings().language)?;
     forward_events(app.clone(), engine);
     restart_bridge(app);
@@ -359,32 +256,11 @@ fn setup(app: &AppHandle, data: PathBuf) -> Result<(), Box<dyn std::error::Error
     Ok(())
 }
 
-fn on_window_event(w: &tauri::Window, e: &WindowEvent) {
-    let state = w.state::<App>();
-    match e {
-        WindowEvent::CloseRequested { api, .. } => {
-            if !state.engine.settings().close_to_tray {
-                api.prevent_close();
-                return quit(w.app_handle());
-            }
-            let maximized = w.is_maximized().unwrap_or(false);
-            if let (Ok(position), Ok(size), false) = (w.outer_position(), w.inner_size(), w.is_minimized().unwrap_or(false)) {
-                let mut window = state.window.lock().unwrap();
-                // Remember the size to go back to, not that of the screen.
-                window.place = match (maximized, window.place) {
-                    (true, Some((p, s, _))) => Some((p, s, true)),
-                    (true, None) => None,
-                    (false, _) => Some((position, size, false)),
-                };
-            }
-        }
-        WindowEvent::Destroyed => state.window.lock().unwrap().ready = false,
-        _ => {}
-    }
-}
-
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|a| a == "--window") {
+        return downdraft_ui::run();
+    }
     let Some(data) = platform::data_dir() else { return };
     if native::is_call(&args) {
         return native::run(&data);
@@ -394,13 +270,11 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, args, _| started(app, &args)))
         .plugin(tauri_plugin_autostart::init(Default::default(), Some(vec!["--hidden"])))
         .plugin(tauri_plugin_clipboard_manager::init())
-        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| setup(app.handle(), data))
-        .on_window_event(on_window_event)
-        .invoke_handler(commands::handler())
+        .invoke_handler(player::handler())
         .build(tauri::generate_context!())
         .expect("failed to start Downdraft")
         .run(|_, e| {

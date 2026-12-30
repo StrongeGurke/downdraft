@@ -91,7 +91,7 @@ pub fn watch_clipboard(app: AppHandle) {
                 };
                 let _ = app.notification().builder().title(title).body(body).show();
             }
-            crate::tell(&app, "clipboard", urls);
+            crate::tell(&app, downdraft_ui::protocol::Line::Clipboard(urls));
         }
     });
 }
@@ -167,6 +167,19 @@ pub fn finish(app: &AppHandle, action: FinishAction) {
         }
     }
 }
+
+/// Lets another process of ours come to the front, which Windows only allows
+/// to the program the user is working with.
+#[cfg(windows)]
+pub fn let_to_front(process: u32) {
+    // SAFETY: takes a plain number and fails without consequences.
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(process);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn let_to_front(_: u32) {}
 
 #[cfg(windows)]
 fn sleep() {
