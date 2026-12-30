@@ -12,7 +12,10 @@ use downdraft_engine::{risk, AfterAction, BrowserRule, Engine, Event, NewDownloa
 use downdraft_ui::{protocol::Line, text};
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
 };
 use tauri::{
     async_runtime::JoinHandle,
@@ -31,6 +34,8 @@ pub struct App {
     pub updates: Updates,
     pub window: Mutex<window::Window>,
     pub playing: player::Slot,
+    /// The program is ending, so no new window may open.
+    pub quitting: AtomicBool,
     bridge: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -41,6 +46,9 @@ pub fn quit(app: &AppHandle) {
 /// Stops all transfers cleanly, installs an update if there is one and ends
 /// the process.
 pub fn quit_with(app: &AppHandle, after: After) {
+    if app.state::<App>().quitting.swap(true, Ordering::Relaxed) {
+        return;
+    }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         window::close(&app).await;
@@ -241,6 +249,7 @@ fn setup(app: &AppHandle, data: PathBuf) -> Result<(), Box<dyn std::error::Error
         updates: Updates::default(),
         window: Mutex::default(),
         playing: Mutex::default(),
+        quitting: AtomicBool::new(false),
         bridge: Mutex::default(),
     });
     text::set_language(&engine.settings().language);

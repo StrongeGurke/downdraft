@@ -8,7 +8,7 @@ use std::{
     future::Future,
     io::{BufRead, BufReader, Write},
     process::{Child, Command, Stdio},
-    sync::{mpsc, Arc, Mutex},
+    sync::{atomic::Ordering, mpsc, Arc, Mutex},
     task::{Context, Poll, Waker},
     time::Duration,
 };
@@ -46,6 +46,9 @@ pub fn has_focus(app: &AppHandle) -> bool {
 }
 
 pub fn show(app: &AppHandle) {
+    if app.state::<App>().quitting.load(Ordering::Relaxed) {
+        return;
+    }
     let started = with(app, |w| {
         if let Some(o) = &mut w.open {
             if o.closing.is_some() {
@@ -145,6 +148,9 @@ fn handle(app: &AppHandle, r: Request, out: &mpsc::Sender<Line>) {
 
 fn closed(app: &AppHandle, ok: bool) {
     let again = with(app, |w| w.open.take().and_then(|o| o.closing));
+    if app.state::<App>().quitting.load(Ordering::Relaxed) {
+        return;
+    }
     if !ok {
         return complain(app);
     }

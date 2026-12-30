@@ -331,7 +331,7 @@ pub fn row(ui: &mut Ui, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui))
         right(ui);
         let rest = ui.available_size();
         ui.allocate_ui_with_layout(rest, Layout::left_to_right(Align::Center), |ui| {
-            ui.set_clip_rect(ui.max_rect().expand2(vec2(3.0, 8.0)));
+            ui.shrink_clip_rect(ui.max_rect().expand2(vec2(3.0, 8.0)));
             left(ui);
         });
     });
