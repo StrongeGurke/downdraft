@@ -152,6 +152,7 @@
   dl {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
+    align-items: baseline;
     gap: 7px 14px;
     margin: 0;
   }

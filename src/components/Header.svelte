@@ -124,6 +124,7 @@
     display: grid;
     grid-template-columns: auto auto;
     align-content: center;
+    align-items: baseline;
     gap: 3px 16px;
     margin: 0;
     flex: none;
