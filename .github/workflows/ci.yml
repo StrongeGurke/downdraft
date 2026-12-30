@@ -58,7 +58,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p downdraft-engine --locked -- --ignored --nocapture
 
-  # Builds what users get, installs it, uses it from Firefox and removes it
+  # Builds what users get, installs it, uses it from Firefox and Chrome and removes it
   # again. A release publishes exactly this file, see release.yml.
   app:
     runs-on: windows-latest
