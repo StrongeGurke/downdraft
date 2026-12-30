@@ -670,6 +670,12 @@ impl Engine {
     /// Sets the limits that all downloads share.
     fn apply_limits(&self, i: &Inner) {
         self.limiter.set_rate(self.current(i).effective_limit());
+        // A running download may have changed its queue, or a limit may be new.
+        for (id, running) in &i.running {
+            if let Some(item) = i.items.iter().find(|x| x.id == *id) {
+                *running.live.extra.lock().unwrap() = self.shared_limits_of(i, item);
+            }
+        }
         for (key, limiter) in self.shared_limits.lock().unwrap().iter() {
             let rate = match key.split_at(2) {
                 ("q:", id) => i.queues.iter().find(|q| q.id == id).map(|q| q.speed_limit),
@@ -677,6 +683,16 @@ impl Engine {
             };
             limiter.set_rate(rate.unwrap_or(0));
         }
+    }
+
+    /// The limits this download shares with others of its queue and website.
+    fn shared_limits_of(&self, i: &Inner, item: &Item) -> Vec<Arc<Limiter>> {
+        let queue = i.queues.iter().find(|q| q.id == item.queue && q.speed_limit > 0);
+        let host = url::Url::parse(&item.url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
+        let site = i.settings.host_rules.iter().find(|r| r.covers(&host)).filter(|r| r.speed_limit > 0);
+        let queue = queue.map(|q| self.shared_limit(format!("q:{}", q.id), q.speed_limit));
+        let site = site.map(|r| self.shared_limit(format!("h:{}", r.host), r.speed_limit));
+        queue.into_iter().chain(site).collect()
     }
 
     fn shared_limit(&self, key: String, rate: u64) -> Arc<Limiter> {
@@ -1180,6 +1196,7 @@ impl Engine {
             self.emit_item(item);
         }
         i.dirty = true;
+        self.apply_limits(&i);
         drop(i);
         self.pump();
         Ok(())
@@ -1221,6 +1238,7 @@ impl Engine {
             item.queue = MAIN_QUEUE.into();
             self.emit_item(item);
         }
+        self.apply_limits(&i);
         self.queues_changed(i);
         self.pump();
         Ok(())
@@ -1390,15 +1408,7 @@ impl Engine {
         if focused {
             live.cap.store(current.max_connections.max(1), Relaxed);
         }
-        {
-            let mut shared = live.extra.lock().unwrap();
-            if let Some(q) = i.queues.iter().find(|q| q.id == snapshot.queue && q.speed_limit > 0) {
-                shared.push(self.shared_limit(format!("q:{}", q.id), q.speed_limit));
-            }
-            if let Some(r) = site.filter(|r| r.speed_limit > 0) {
-                shared.push(self.shared_limit(format!("h:{}", r.host), r.speed_limit));
-            }
-        }
+        *live.extra.lock().unwrap() = self.shared_limits_of(i, &snapshot);
         let cancel = CancellationToken::new();
         i.running.insert(
             id,

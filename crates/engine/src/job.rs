@@ -409,20 +409,23 @@ async fn unpack(ctx: &Ctx, item: &Item, category: &str, path: PathBuf, out: &mut
         out.problem = Some(e);
         return path;
     }
-    // What was inside could not be looked at before.
+    // What was inside could not be looked at before. Whatever fails the check,
+    // or cannot be checked, does not stay.
     if ctx.settings.scan != crate::ScanMode::Off {
         ctx.live.set_stage(Stage::Scanning);
-        match ctx.cancellable(scan::scan(&into)).await {
+        let found = ctx.cancellable(scan::scan(&into)).await;
+        let problem = match found {
             Ok(ScanState::Threat) => {
                 out.scan = Some(ScanState::Threat);
-                out.problem = Some(Error::Threat);
-                return path;
+                Some(Error::Threat)
             }
-            Ok(_) => {}
-            Err(e) => {
-                out.problem = Some(e);
-                return path;
-            }
+            Ok(_) => None,
+            Err(e) => Some(e),
+        };
+        if problem.is_some() {
+            let _ = std::fs::remove_dir_all(&into);
+            out.problem = problem;
+            return path;
         }
     }
     // Only single files: the other volumes of a split archive stay.

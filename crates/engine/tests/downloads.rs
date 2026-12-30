@@ -474,3 +474,27 @@ async fn records_a_live_stream_only_when_asked() {
     e.finish_recording(&[id]);
     assert_file(&finished(&e, id).await, &want[..3000]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_download_follows_its_new_queue() {
+    let (s, _d, e) = setup().await;
+    let data = sample(4 * MB);
+    let link = url(&s.put("/slow.bin", Page::new(data.clone())));
+    let slow = Queue { id: "slow".into(), name: "Slow".into(), speed_limit: 100 << 10, ..e.queues()[0].clone() };
+    e.save_queue(slow);
+    for remove in [false, true] {
+        let new = NewDownload { queue: Some("slow".into()), ..link.clone() };
+        let id = e.add(vec![new], true).unwrap()[0];
+        let start = Instant::now();
+        while e.item(id).unwrap().status != Status::Active {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // At the old limit this would take about forty seconds.
+        match remove {
+            false => e.move_to_queue(&[id], "main").unwrap(),
+            true => e.remove_queue("slow").unwrap(),
+        }
+        assert_file(&finished(&e, id).await, &data);
+    }
+}

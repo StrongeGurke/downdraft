@@ -42,7 +42,12 @@ pub async fn download(app: &AppHandle, id: Id, file: Option<usize>) -> Result<()
     let tracks = subtitles(&file.and_then(|n| item.files.get(n)).map_or_else(|| item.path(), |f| item.path().join(&f.path)));
     // Ids can be used again, the time of adding cannot.
     let private = item.incognito || !engine.settings().keep_history;
-    let memory = if private { String::new() } else { format!("{}-{}", item.added_at, file.map_or(0, |n| n + 1)) };
+    // Entries from before the time was kept share it, so their name has to do.
+    let added = match item.added_at {
+        0 => format!("{}:{}", item.id, item.file_name),
+        at => at.to_string(),
+    };
+    let memory = if private { String::new() } else { format!("{added}-{}", file.map_or(0, |n| n + 1)) };
     open(app, Playing { name: name.unwrap_or(item.file_name), url, memory, tracks, ..Playing::default() })
 }
 
