@@ -26,8 +26,38 @@ jobs:
           test -n "$run" || { echo "::error::main has no successful CI run"; exit 1; }
           echo "Build of $sha, run $run"
           gh run download "$run" --name app --dir new
-          gh release download --pattern '*-setup.exe' --dir old
+          # The newest release that is not this version itself.
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          before=$(gh release list --exclude-drafts --exclude-pre-releases --json tagName --jq "[.[].tagName | select(. != \"v$version\")][0]")
+          gh release download "$before" --pattern '*-setup.exe' --dir old
           sha256sum new/setup.exe old/*.exe
       - name: Upgrade
         shell: bash
         run: node scripts/test-upgrade.mjs "$(ls old/*.exe)" new/setup.exe ${{ matrix.mode }} "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+
+  # What people actually download: checksums, and the portable file must work.
+  published:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download without signing in, check and use
+        shell: bash
+        run: |
+          base=https://github.com/StrongeGurke/downdraft/releases/latest/download
+          curl -sSfLO "$base/SHA256SUMS.txt"
+          while read -r _ name; do name=${name#\*}; curl -sSfLO "$base/$name"; done < SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          portable=$(ls Downdraft-*-portable.exe)
+          data="$(cygpath -u "$LOCALAPPDATA")/io.github.strongegurke.downdraft"
+          mkdir -p "$data" got
+          echo "{\"settings\":{\"welcomed\":true,\"confirmBrowser\":false,\"notifications\":false,\"downloadDir\":\"$(cygpath -m "$PWD/got")\"}}" > "$data/state.json"
+          "./$portable" --hidden &
+          for i in $(seq 60); do test -f "$data/bridge.json" && break; sleep 1; done
+          port=$(jq .port "$data/bridge.json"); token=$(jq -r .token "$data/bridge.json")
+          reply=$(curl -sSf -H "Authorization: Bearer $token" -d "{\"type\":\"add\",\"caught\":true,\"downloads\":[{\"url\":\"$base/THIRD-PARTY-NOTICES.md\",\"fileName\":\"notices.md\"}]}" "http://127.0.0.1:$port/message")
+          echo "$reply"
+          for i in $(seq 90); do test -f got/notices.md && break; sleep 1; done
+          cmp got/notices.md THIRD-PARTY-NOTICES.md
+          echo "the portable program reports $(echo "$reply" | jq -r .version) and downloads correctly"
+          test "$(echo "$reply" | jq -r .version)" = "${portable#Downdraft-v}" || test "v$(echo "$reply" | jq -r .version)-portable.exe" = "${portable#Downdraft-}"
+          taskkill //F //IM "$portable"
