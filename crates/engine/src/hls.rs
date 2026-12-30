@@ -1,19 +1,22 @@
-//! HTTP Live Streaming (RFC 8216): on-demand playlists, plain or AES-128.
+//! HTTP Live Streaming (RFC 8216): plain or AES-128, finished playlists and
+//! recordings of live ones. Separate sound is joined with FFmpeg, subtitles are
+//! saved beside the video.
 
 use crate::{
-    file,
+    components, file,
     http::{self, Meta, Range},
     job::Ctx,
-    model::Item,
-    Error, Result,
+    model::{Item, Stage},
+    process, Error, Result,
 };
 use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};
 use futures_util::{stream, StreamExt};
 use reqwest::Response;
 use std::{
     collections::HashMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{atomic::Ordering::Relaxed, Arc},
+    time::{Duration, Instant},
 };
 use tokio::sync::Mutex;
 use url::Url;
@@ -33,12 +36,41 @@ struct Part {
     range: Option<(u64, u64)>,
     key: Option<Key>,
     sequence: u64,
+    /// Initialization of fragmented streams, not a piece of the media.
+    header: bool,
+}
+
+/// A track of its own, beside the picture.
+#[derive(Debug, Clone, PartialEq)]
+struct Rendition {
+    url: Url,
+    language: String,
+    default: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Variant {
+    url: Url,
+    bandwidth: u64,
+    /// Sound that has to be loaded separately.
+    audio: Vec<Rendition>,
+    subtitles: Vec<Rendition>,
+}
+
+#[derive(Debug)]
+struct Media {
+    parts: Vec<Part>,
+    fragmented: bool,
+    /// Without an end mark the stream is still running.
+    ended: bool,
+    /// Longest segment in seconds.
+    target: u64,
 }
 
 #[derive(Debug)]
 enum Playlist {
-    Master(Url),
-    Media { parts: Vec<Part>, fragmented: bool },
+    Master(Vec<Variant>),
+    Media(Media),
 }
 
 fn attributes(s: &str) -> HashMap<&str, &str> {
@@ -75,32 +107,46 @@ fn parse(text: &str, base: &Url) -> Result<Playlist> {
     let join = |u: &str| base.join(u.trim()).ok().filter(|u| matches!(u.scheme(), "http" | "https")).ok_or(BROKEN);
     let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
 
-    // Audio groups with their own playlist would have to be muxed separately.
-    let external_audio: Vec<&str> = lines
-        .iter()
-        .filter_map(|l| l.strip_prefix("#EXT-X-MEDIA:"))
-        .map(attributes)
-        .filter(|a| a.get("TYPE") == Some(&"AUDIO") && a.contains_key("URI"))
-        .filter_map(|a| a.get("GROUP-ID").copied())
-        .collect();
+    // Tracks with a playlist of their own, by group.
+    let renditions = |kind: &str, group: Option<&&str>| -> Result<Vec<Rendition>> {
+        let Some(group) = group else { return Ok(Vec::new()) };
+        lines
+            .iter()
+            .filter_map(|l| l.strip_prefix("#EXT-X-MEDIA:"))
+            .map(attributes)
+            .filter(|a| a.get("TYPE") == Some(&kind) && a.get("GROUP-ID") == Some(group) && a.contains_key("URI"))
+            .map(|a| {
+                Ok(Rendition {
+                    url: join(a["URI"])?,
+                    language: a.get("LANGUAGE").unwrap_or(&"").chars().filter(char::is_ascii_alphanumeric).take(8).collect(),
+                    default: a.get("DEFAULT") == Some(&"YES"),
+                })
+            })
+            .collect()
+    };
     let mut variants = Vec::new();
     for (i, l) in lines.iter().enumerate() {
         let Some(a) = l.strip_prefix("#EXT-X-STREAM-INF:").map(attributes) else { continue };
         let Some(uri) = lines[i + 1..].iter().find(|l| !l.starts_with('#')) else { continue };
-        let split_audio = a.get("AUDIO").is_some_and(|g| external_audio.contains(g));
-        let bandwidth: u64 = a.get("BANDWIDTH").and_then(|b| b.parse().ok()).unwrap_or(0);
-        variants.push((split_audio, bandwidth, *uri));
+        variants.push(Variant {
+            url: join(uri)?,
+            bandwidth: a.get("BANDWIDTH").and_then(|b| b.parse().ok()).unwrap_or(0),
+            audio: renditions("AUDIO", a.get("AUDIO"))?,
+            subtitles: renditions("SUBTITLES", a.get("SUBTITLES"))?,
+        });
     }
     if !variants.is_empty() {
-        let best = variants.iter().filter(|v| !v.0).max_by_key(|v| v.1);
-        return Ok(Playlist::Master(join(best.ok_or(Error::Unsupported("separate audio tracks"))?.2)?));
+        return Ok(Playlist::Master(variants));
     }
 
     let (mut parts, mut key, mut range, mut next_offset) = (Vec::<Part>::new(), None::<Key>, None, 0u64);
     let (mut sequence, mut ended, mut fragmented, mut map) = (0u64, false, false, None);
+    let mut target = 0;
     for l in lines {
         if let Some(v) = l.strip_prefix("#EXT-X-MEDIA-SEQUENCE:") {
             sequence = v.trim().parse().map_err(|_| BROKEN)?;
+        } else if let Some(v) = l.strip_prefix("#EXT-X-TARGETDURATION:") {
+            target = v.trim().parse().unwrap_or(0);
         } else if let Some(v) = l.strip_prefix("#EXT-X-BYTERANGE:") {
             range = Some(byte_range(v, next_offset).ok_or(BROKEN)?);
         } else if let Some(v) = l.strip_prefix("#EXT-X-KEY:") {
@@ -118,24 +164,74 @@ fn parse(text: &str, base: &Url) -> Result<Playlist> {
             let range = a.get("BYTERANGE").map(|r| byte_range(r, 0).ok_or(BROKEN)).transpose()?;
             if map.as_ref() != Some(&(url.clone(), range)) {
                 map = Some((url.clone(), range));
-                parts.push(Part { url, range, key: key.clone(), sequence });
+                parts.push(Part { url, range, key: key.clone(), sequence, header: true });
                 fragmented = true;
             }
         } else if l.starts_with("#EXT-X-ENDLIST") {
             ended = true;
         } else if !l.starts_with('#') {
             next_offset = range.map_or(0, |(o, n)| o + n);
-            parts.push(Part { url: join(l)?, range: range.take(), key: key.clone(), sequence });
+            parts.push(Part { url: join(l)?, range: range.take(), key: key.clone(), sequence, header: false });
             sequence += 1;
         }
     }
-    if !ended {
-        return Err(Error::Unsupported("live streams"));
-    }
-    if parts.is_empty() {
+    if parts.is_empty() && ended {
         return Err(BROKEN);
     }
-    Ok(Playlist::Media { parts, fragmented })
+    Ok(Playlist::Media(Media { parts, fragmented, ended, target }))
+}
+
+/// The best variant. Those with separate sound can only be used if it can be
+/// joined with the picture.
+fn pick(variants: &[Variant], can_join: bool) -> Result<&Variant> {
+    let usable = variants.iter().filter(|v| can_join || v.audio.is_empty());
+    usable.max_by_key(|v| v.bandwidth).ok_or(Error::Missing("ffmpeg"))
+}
+
+/// The first wish that is there, such as `de.*`, then the track marked as
+/// default, then the first.
+fn choose<'a>(tracks: &'a [Rendition], wishes: &str) -> Option<&'a Rendition> {
+    let wanted = wishes.split(',').map(|w| w.trim().trim_end_matches(".*").to_ascii_lowercase()).filter(|w| !w.is_empty());
+    let mut found = wanted.filter_map(|w| tracks.iter().find(|t| t.language.to_ascii_lowercase().starts_with(&w)));
+    found.next().or_else(|| tracks.iter().find(|t| t.default)).or_else(|| tracks.first())
+}
+
+/// Puts WebVTT pieces into one file with a single header.
+fn join_subtitles(pieces: &[String]) -> String {
+    let mut out = String::from("WEBVTT\n\n");
+    for piece in pieces {
+        let piece = piece.trim_start_matches('\u{feff}').replace('\r', "");
+        // The header ends at the first empty line.
+        let body = match piece.starts_with("WEBVTT") {
+            true => piece.split_once("\n\n").map_or("", |(_, rest)| rest),
+            false => piece.as_str(),
+        };
+        if !body.trim().is_empty() {
+            out += body.trim_end();
+            out += "\n\n";
+        }
+    }
+    out
+}
+
+/// Whether the address is a live stream. Failures count as "no".
+pub(crate) async fn is_live(client: &reqwest::Client, spec: &http::Spec) -> bool {
+    let look = async {
+        let mut resp = http::get(client, spec, &spec.url, None).await?;
+        let mut base = resp.url().clone();
+        for _ in 0..3 {
+            let text = read_text(resp).await?;
+            match parse(&text, &base)? {
+                Playlist::Media(m) => return Ok(!m.ended),
+                Playlist::Master(v) => {
+                    resp = http::get(client, spec, &pick(&v, true)?.url, None).await?;
+                    base = resp.url().clone();
+                }
+            }
+        }
+        Ok::<_, Error>(false)
+    };
+    look.await.unwrap_or(false)
 }
 
 /// Turns `movie.m3u8` into the name of the resulting media file.
@@ -211,57 +307,254 @@ pub async fn run(ctx: &Ctx, item: &Item, opened: Option<(Response, PathBuf)>) ->
         None => (ctx.retry(|| http::get(&ctx.client, &ctx.spec, &ctx.spec.url, None)).await?, None),
     };
     let name = output_name(&Meta::read(&resp, &ctx.spec.url).name);
+    let ffmpeg = components::find("ffmpeg").ok().filter(|c| c.installed(&ctx.components)).map(|c| c.path(&ctx.components));
     let mut base = resp.url().clone();
     let mut text = ctx.cancellable(read_text(resp)).await??;
+    let (mut audio, mut subtitles) = (None, None);
     let mut depth = 0;
-    let (parts, fragmented) = loop {
+    let (address, media) = loop {
         match parse(&text, &base)? {
-            Playlist::Media { parts, fragmented } => break (parts, fragmented),
-            Playlist::Master(url) if depth < 3 => {
+            Playlist::Media(media) => break (base.clone(), media),
+            Playlist::Master(variants) if depth < 3 => {
                 depth += 1;
-                let resp = ctx.retry(|| http::get(&ctx.client, &ctx.spec, &url, None)).await?;
+                let best = pick(&variants, ffmpeg.is_some())?;
+                let wishes = &ctx.settings.video.languages;
+                // For sound the default is the original, which is what counts.
+                audio = choose(&best.audio, "").cloned();
+                subtitles = choose(&best.subtitles, wishes).filter(|_| ctx.settings.video.subtitles).cloned();
+                let resp = load_playlist(ctx, &best.url).await?;
                 base = resp.url().clone();
                 text = ctx.cancellable(read_text(resp)).await??;
             }
             Playlist::Master(_) => return Err(Error::Unsupported("invalid playlist")),
         }
     };
-
+    if !media.ended && !item.record {
+        return Err(Error::Unsupported("live streams"));
+    }
+    if !media.ended && audio.is_some() {
+        return Err(Error::Unsupported("live streams with separate sound"));
+    }
+    let fragmented = media.fragmented;
     let path = match known_part {
         Some(p) => p,
         None if resume => item.part_path(),
         None => {
-            let name = if fragmented { name.trim_end_matches(".ts").to_owned() + ".mp4" } else { name };
+            let joined = fragmented || audio.is_some();
+            let name = if joined { name.trim_end_matches(".ts").to_owned() + ".mp4" } else { name };
             ctx.reserve(&Meta { name: name.replace(".mp4.mp4", ".mp4"), hls: true, resumable: true, ..Meta::default() }).await?
         }
     };
-    let (skip, mut offset) = if resume { (item.hls_done.min(parts.len()), item.downloaded) } else { (0, 0) };
-    let file = Arc::new(file::open_part(&path, None, !resume)?);
-    file.set_len(offset)?;
+    if !media.ended {
+        record(ctx, item, &path, address, media, resume).await?;
+    } else {
+        let audio_parts = match &audio {
+            Some(track) => media_of(ctx, &track.url).await?.parts,
+            None => Vec::new(),
+        };
+        let sound = beside(&path, "audio");
+        ctx.live.split.store(!audio_parts.is_empty(), Relaxed);
+        fetch_all(ctx, item, &path, &sound, media.parts, audio_parts).await?;
+        if audio.is_some() {
+            let tool = ffmpeg.ok_or(Error::Missing("ffmpeg"))?;
+            join(ctx, &tool, &path, &sound).await?;
+        }
+    }
+    if let Some(track) = subtitles {
+        // The video is complete, so missing subtitles are no failure.
+        if let Err(Error::Cancelled) = save_subtitles(ctx, &path, &track).await {
+            return Err(Error::Cancelled);
+        }
+    }
+    Ok(path)
+}
+
+/// `movie.mp4.ddpart` to `movie.mp4.ddpart.audio`.
+fn beside(path: &Path, what: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".");
+    name.push(what);
+    name.into()
+}
+
+async fn load_playlist(ctx: &Ctx, url: &Url) -> Result<Response> {
+    ctx.retry(|| http::get(&ctx.client, &ctx.spec, url, None)).await
+}
+
+async fn media_of(ctx: &Ctx, url: &Url) -> Result<Media> {
+    let resp = load_playlist(ctx, url).await?;
+    let base = resp.url().clone();
+    let text = ctx.cancellable(read_text(resp)).await??;
+    match parse(&text, &base)? {
+        Playlist::Media(media) if media.ended => Ok(media),
+        _ => Err(Error::Unsupported("invalid playlist")),
+    }
+}
+
+async fn append(file: &Arc<std::fs::File>, data: Vec<u8>, at: u64) -> Result<u64> {
+    let (f, len) = (file.clone(), data.len() as u64);
+    tokio::task::spawn_blocking(move || file::write_all_at(&f, &data, at)).await.map_err(std::io::Error::other)??;
+    Ok(at + len)
+}
+
+/// Loads all segments of a finished playlist, the picture first and then the
+/// sound if it comes separately.
+async fn fetch_all(ctx: &Ctx, item: &Item, path: &Path, sound: &Path, picture: Vec<Part>, audio: Vec<Part>) -> Result<()> {
+    let resume = item.hls_done > 0;
+    let count = picture.len() + audio.len();
+    let skip = if resume { item.hls_done.min(count) } else { 0 };
+    // Whether the interruption came after the picture was complete.
+    let in_audio = !audio.is_empty() && skip > picture.len();
+    let written = if resume { item.downloaded } else { 0 };
+    let picture_len = if in_audio { path.metadata()?.len() } else { written };
+    let video = Arc::new(file::open_part(path, None, !resume)?);
+    video.set_len(picture_len)?;
+    let other = match audio.is_empty() {
+        true => None,
+        false => {
+            let file = Arc::new(file::open_part(sound, None, !resume || !in_audio)?);
+            file.set_len(written.saturating_sub(picture_len))?;
+            Some(file)
+        }
+    };
+
     let live = &ctx.live;
-    live.written.store(offset, Relaxed);
+    let mut total = written;
+    let (mut video_at, mut audio_at) = (picture_len, written.saturating_sub(picture_len));
+    live.written.store(total, Relaxed);
     live.hls_done.store(skip, Relaxed);
     let connections = ctx.fixed_connections();
     live.connections.store(connections, Relaxed);
 
     let keys = Keys::default();
-    let (keys, count) = (&keys, parts.len());
-    let mut fetched = stream::iter(parts.into_iter().skip(skip))
+    let keys = &keys;
+    let split = picture.len();
+    let mut fetched = stream::iter(picture.into_iter().chain(audio).skip(skip))
         .map(|p| async move { fetch_part(ctx, keys, &p).await })
         .buffered(connections as usize);
     let mut done = skip;
     while let Some(data) = fetched.next().await {
         let data = data?;
-        let (f, len, at) = (file.clone(), data.len() as u64, offset);
-        tokio::task::spawn_blocking(move || file::write_all_at(&f, &data, at)).await.map_err(std::io::Error::other)??;
-        offset += len;
+        let len = data.len() as u64;
+        match &other {
+            Some(file) if done >= split => audio_at = append(file, data, audio_at).await?,
+            _ => video_at = append(&video, data, video_at).await?,
+        }
+        total += len;
         done += 1;
-        live.written.store(offset, Relaxed);
+        live.written.store(total, Relaxed);
         live.hls_done.store(done, Relaxed);
-        live.estimate.store((offset as f64 / done as f64 * count as f64) as u64, Relaxed);
+        live.estimate.store((total as f64 / done as f64 * count as f64) as u64, Relaxed);
     }
     live.connections.store(0, Relaxed);
-    Ok(path)
+    Ok(())
+}
+
+/// Puts picture and sound into one file without changing either.
+async fn join(ctx: &Ctx, tool: &Path, path: &Path, sound: &Path) -> Result<()> {
+    ctx.live.set_stage(Stage::Converting);
+    let out = beside(path, "joined.mp4");
+    let mut cmd = process::command(tool);
+    cmd.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i"]).arg(path).arg("-i").arg(sound);
+    cmd.args(["-map", "0:v?", "-map", "1:a?", "-c", "copy", "-movflags", "+faststart", "-f", "mp4"]).arg(&out);
+    let tree = process::Tree::new();
+    let mut child = tree.spawn(&mut cmd)?;
+    // Dropping the tree on cancel ends the program.
+    let status = ctx.cancellable(child.wait()).await??;
+    if !status.success() {
+        let _ = std::fs::remove_file(&out);
+        return Err(Error::Unsupported("picture and sound could not be joined"));
+    }
+    std::fs::rename(&out, path)?;
+    let _ = std::fs::remove_file(sound);
+    Ok(())
+}
+
+async fn save_subtitles(ctx: &Ctx, path: &Path, track: &Rendition) -> Result<()> {
+    let media = media_of(ctx, &track.url).await?;
+    let keys = Keys::default();
+    let (mut pieces, mut size) = (Vec::new(), 0);
+    for part in &media.parts {
+        let data = fetch_part(ctx, &keys, part).await?;
+        size += data.len();
+        if size > MAX_PLAYLIST {
+            return Err(Error::Unsupported("invalid playlist"));
+        }
+        pieces.push(String::from_utf8_lossy(&data).into_owned());
+    }
+    // `name.mp4.ddpart` becomes `name.de.vtt`.
+    let video = Path::new(path.file_stem().unwrap_or_default());
+    let language = if track.language.is_empty() { "sub" } else { &track.language };
+    let name = format!("{}.{language}.vtt", video.file_stem().unwrap_or_default().to_string_lossy());
+    let dir = path.parent().unwrap_or(Path::new(""));
+    let target = dir.join(file::unique_name(dir, &name, |_| false));
+    std::fs::write(&target, join_subtitles(&pieces))?;
+    file::mark_of_the_web(&target);
+    Ok(())
+}
+
+/// Records a running stream until it ends, the user finishes it or the longest
+/// allowed time is over. `hls_done` counts the next sequence number, so that a
+/// recording that is continued does not repeat anything.
+async fn record(ctx: &Ctx, item: &Item, path: &Path, address: Url, first: Media, resume: bool) -> Result<()> {
+    let file = Arc::new(file::open_part(path, None, !resume)?);
+    let mut offset = if resume { item.downloaded } else { 0 };
+    file.set_len(offset)?;
+    let live = &ctx.live;
+    let mut next = if resume { item.hls_done as u64 } else { 0 };
+    let started = Instant::now();
+    let longest = Duration::from_secs(u64::from(ctx.settings.record_hours.max(1)) * 3600);
+    live.written.store(offset, Relaxed);
+    live.connections.store(1, Relaxed);
+    let keys = Keys::default();
+    let (mut media, mut quiet, mut with_header) = (first, 0, offset > 0);
+    loop {
+        let fresh: Vec<Part> = media.parts.iter().filter(|p| p.sequence >= next && !p.header).cloned().collect();
+        // The header of a fragmented stream belongs in front once.
+        if let Some(header) = media.parts.iter().find(|p| p.header).filter(|_| !with_header && !fresh.is_empty()) {
+            let data = fetch_part(ctx, &keys, header).await?;
+            offset = append(&file, data, offset).await?;
+            with_header = true;
+        }
+        quiet = if fresh.is_empty() { quiet + 1 } else { 0 };
+        for part in fresh {
+            if live.finish.load(Relaxed) {
+                break;
+            }
+            // A segment that has already left the server is a gap, not the
+            // end of the recording.
+            match fetch_part(ctx, &keys, &part).await {
+                Ok(data) => offset = append(&file, data, offset).await?,
+                Err(e @ (Error::Cancelled | Error::Io(_) | Error::DiskFull)) => return Err(e),
+                Err(_) => {}
+            }
+            next = part.sequence + 1;
+            live.written.store(offset, Relaxed);
+            live.hls_done.store(next as usize, Relaxed);
+        }
+        if media.ended || live.finish.load(Relaxed) || started.elapsed() >= longest || quiet >= 12 {
+            break;
+        }
+        let pause = Duration::from_millis((media.target.clamp(1, 20) * 500).max(500));
+        ctx.cancellable(tokio::time::sleep(pause)).await?;
+        let resp = match load_playlist(ctx, &address).await {
+            Ok(r) => r,
+            // What has been recorded so far is worth keeping.
+            Err(e @ Error::Cancelled) => return Err(e),
+            Err(e) if offset == 0 => return Err(e),
+            Err(_) => break,
+        };
+        let base = resp.url().clone();
+        match parse(&ctx.cancellable(read_text(resp)).await??, &base)? {
+            Playlist::Media(m) => media = m,
+            Playlist::Master(_) => return Err(Error::Unsupported("invalid playlist")),
+        }
+    }
+    live.connections.store(0, Relaxed);
+    if offset == 0 {
+        return Err(Error::Incomplete);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -273,19 +566,34 @@ mod tests {
     }
 
     #[test]
-    fn picks_best_variant_with_audio() {
-        let text = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",URI=\"a.m3u8\"\n\
+    fn picks_variants_and_tracks() {
+        let text = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",LANGUAGE=\"en\",DEFAULT=YES,URI=\"en.m3u8\"\n\
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",LANGUAGE=\"de-DE\",URI=\"de.m3u8\"\n\
             #EXT-X-STREAM-INF:BANDWIDTH=9000,AUDIO=\"a\"\nbest.m3u8\n\
             #EXT-X-STREAM-INF:CODECS=\"avc1,mp4a\",BANDWIDTH=800\nmid.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=100\nlow.m3u8\n";
-        let Playlist::Master(u) = parse(text, &base()).unwrap() else { panic!() };
-        assert_eq!(u.as_str(), "https://cdn.example/v/mid.m3u8");
+        let Playlist::Master(v) = parse(text, &base()).unwrap() else { panic!() };
+        assert_eq!(pick(&v, false).unwrap().url.as_str(), "https://cdn.example/v/mid.m3u8");
+        let best = pick(&v, true).unwrap();
+        assert_eq!((best.url.path(), best.audio.len()), ("/v/best.m3u8", 2));
+        assert_eq!(choose(&best.audio, "").unwrap().language, "en");
+        assert_eq!(choose(&best.audio, "fr.*,de.*").unwrap().language, "deDE");
+        assert!(matches!(pick(&v[..1], false), Err(Error::Missing("ffmpeg"))));
+    }
+
+    #[test]
+    fn joins_subtitle_pieces() {
+        let pieces = [
+            "WEBVTT\r\nX-TIMESTAMP-MAP=LOCAL:0\r\n\r\n00:01.000 --> 00:02.000\r\na\r\n".into(),
+            "WEBVTT\n\n00:03.000 --> 00:04.000\nb\n".into(),
+        ];
+        assert_eq!(join_subtitles(&pieces), "WEBVTT\n\n00:01.000 --> 00:02.000\na\n\n00:03.000 --> 00:04.000\nb\n\n");
     }
 
     #[test]
     fn parses_media_playlist() {
         let text = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:7\n#EXT-X-KEY:METHOD=AES-128,URI=\"k?a=1,2\",IV=0x01\n#EXTINF:4,\na.ts\n\
             #EXT-X-KEY:METHOD=NONE\n#EXTINF:4,\n#EXT-X-BYTERANGE:10@5\nb.ts\n#EXT-X-BYTERANGE:20\nb.ts\n#EXT-X-ENDLIST";
-        let Playlist::Media { parts, fragmented } = parse(text, &base()).unwrap() else { panic!() };
+        let Playlist::Media(Media { parts, fragmented, .. }) = parse(text, &base()).unwrap() else { panic!() };
         assert!(!fragmented);
         assert_eq!(parts[0].sequence, 7);
         let key = parts[0].key.as_ref().unwrap();
@@ -297,7 +605,8 @@ mod tests {
     #[test]
     fn rejects_what_it_cannot_do() {
         let err = |t: &str| parse(t, &base()).unwrap_err().to_string();
-        assert!(err("#EXTM3U\n#EXTINF:1,\na.ts").contains("live"));
+        let live = parse("#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:1,\na.ts", &base()).unwrap();
+        assert!(matches!(live, Playlist::Media(Media { ended: false, target: 6, .. })));
         assert!(err("#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"x\"\na.ts\n#EXT-X-ENDLIST").contains("protected"));
         assert!(err("<html>").contains("invalid"));
         assert!(err("#EXTM3U\nfile:///c:/x\n#EXT-X-ENDLIST").contains("invalid"));

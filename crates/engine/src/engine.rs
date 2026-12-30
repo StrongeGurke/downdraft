@@ -73,6 +73,8 @@ pub struct NewDownload {
     pub tags: Vec<String>,
     pub priority: Priority,
     pub cached_only: Option<bool>,
+    /// Record a live stream.
+    pub record: bool,
     #[serde(flatten)]
     pub secrets: Secrets,
 }
@@ -95,6 +97,8 @@ pub struct Probe {
     pub kind: Kind,
     pub category: String,
     pub dir: PathBuf,
+    /// A stream that is still running and can be recorded.
+    pub live: bool,
     /// Signs that this has been loaded before.
     pub duplicate: Option<Duplicate>,
     /// Contents of a torrent or NZB, and the file itself for adding it.
@@ -364,6 +368,7 @@ impl Engine {
             }
         }
         drop(resp);
+        let live = meta.hls && hls::is_live(&client, &spec).await;
         let category = settings.category_of(&name).to_owned();
         let dir = if item.auto_dir { settings.dir_for(&category) } else { item.dir.clone() };
         let target = meta.total.filter(|_| !meta.hls).map(|size| (dir.join(&name), size));
@@ -376,6 +381,7 @@ impl Engine {
             category,
             file_name: name,
             page,
+            live,
             ..Probe::default()
         })
     }
@@ -397,6 +403,7 @@ impl Engine {
             video: None,
             trackers: item.info.trackers,
             private: item.info.private,
+            live: false,
         }
     }
 
@@ -525,6 +532,14 @@ impl Engine {
         drop(i);
         self.pump();
         Ok(())
+    }
+
+    /// Ends recordings and keeps what they have.
+    pub fn finish_recording(&self, ids: &[Id]) {
+        let i = self.lock();
+        for r in ids.iter().filter_map(|id| i.running.get(id)) {
+            r.live.finish.store(true, Relaxed);
+        }
     }
 
     /// Unpacks a finished archive again, for example with a password that was
@@ -887,7 +902,10 @@ impl Engine {
                 };
                 Ok(streams.open(stream::Kind::Partial { live, origin, path: item.part_path(), size, name }))
             }
-            Kind::Hls => Ok(streams.open(stream::Kind::Growing { live, path: item.part_path(), name })),
+            // Without its sound a video is of little use.
+            Kind::Hls if !live.split.load(Relaxed) => {
+                Ok(streams.open(stream::Kind::Growing { live, path: item.part_path(), name }))
+            }
             // Archives and separate tracks only make sense as a whole.
             _ => Err(Error::Invalid("this kind of download can only be played when it is finished")),
         }
@@ -1334,6 +1352,7 @@ impl Engine {
         // Torrents, Usenet and cloud jobs keep track of their state themselves,
         // and finished downloads only wait for their copy.
         if matches!(item.kind, Kind::Http | Kind::Hls) && item.completed_at.is_none() {
+            // A recording is continued, never started over.
             let started = item.hls_done > 0 || (!item.segments.is_empty() && item.resumable == Some(true));
             if !(started && item.part_path().is_file()) {
                 // Without usable data a leftover partial file only blocks the name.
@@ -1935,6 +1954,7 @@ fn make_item(new: NewDownload, id: Id, settings: &Settings) -> Result<(Item, Opt
         tags: clean_tags(&new.tags),
         priority: new.priority,
         cached_only: new.cached_only,
+        record: new.record,
         seed_rule: new.seed,
         info: Info { site: logos::host_of(&new.site).unwrap_or_default(), ..Info::default() },
         added_at: now_ms(),

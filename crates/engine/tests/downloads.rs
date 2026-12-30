@@ -436,3 +436,41 @@ async fn focus_holds_back_and_lets_go_again() {
     // What the user has chosen was never changed.
     assert_eq!((e.settings().max_active, e.settings().limit_enabled), (4, false));
 }
+
+/// Publishes a live playlist with the segments `0..count`.
+fn live_playlist(s: &Server, count: usize, ended: bool) -> String {
+    let mut text = String::from("#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:0\n");
+    for i in 0..count {
+        s.put(&format!("/live/{i}.ts"), Page::new(vec![i as u8; 1000]));
+        text += &format!("#EXTINF:1,\n{i}.ts\n");
+    }
+    if ended {
+        text += "#EXT-X-ENDLIST\n";
+    }
+    s.put("/live/index.m3u8", Page::new(text.into_bytes()))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn records_a_live_stream_only_when_asked() {
+    let (s, _d, e) = setup().await;
+    let link = live_playlist(&s, 2, false);
+    let id = e.add(vec![url(&link)], true).unwrap()[0];
+    assert_eq!(finished(&e, id).await.error.unwrap().code, "unsupported");
+    assert!(e.probe(&url(&link)).await.unwrap().live);
+
+    let new = NewDownload { record: true, ..url(&link) };
+    let id = e.add(vec![new.clone()], true).unwrap()[0];
+    wait(&e, id, "the first pieces", |i| i.downloaded == 2000).await;
+    live_playlist(&s, 4, false);
+    wait(&e, id, "the new pieces", |i| i.downloaded == 4000).await;
+    live_playlist(&s, 5, true);
+    let want: Vec<u8> = (0..5u8).flat_map(|i| vec![i; 1000]).collect();
+    assert_file(&finished(&e, id).await, &want);
+
+    // Finishing by hand keeps what has been recorded.
+    live_playlist(&s, 3, false);
+    let id = e.add(vec![new], true).unwrap()[0];
+    wait(&e, id, "the first pieces", |i| i.downloaded == 3000).await;
+    e.finish_recording(&[id]);
+    assert_file(&finished(&e, id).await, &want[..3000]);
+}

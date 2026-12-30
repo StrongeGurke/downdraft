@@ -605,6 +605,8 @@ pub struct Item {
     pub priority: Priority,
     /// Overrides the setting of the same name.
     pub cached_only: Option<bool>,
+    /// Keep loading a live stream until it ends or is finished by hand.
+    pub record: bool,
     /// A finished archive is waiting to be unpacked again.
     pub unpack: bool,
     pub error: Option<Failure>,
@@ -930,6 +932,8 @@ pub struct Settings {
     pub keep_history: bool,
     pub presets: Vec<Preset>,
     pub extract_limits: ExtractLimits,
+    /// Longest recording of a live stream.
+    pub record_hours: u32,
     pub retries: u32,
     pub limit_enabled: bool,
     /// Bytes per second.
@@ -1031,6 +1035,7 @@ impl Default for Settings {
             keep_history: true,
             presets: Vec::new(),
             extract_limits: ExtractLimits::default(),
+            record_hours: 12,
             retries: 6,
             limit_enabled: false,
             speed_limit: 5 * 1024 * 1024,

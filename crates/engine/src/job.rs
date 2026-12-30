@@ -48,6 +48,10 @@ pub struct Live {
     /// Milliseconds until the server answered.
     pub latency: AtomicU32,
     pub limiter: Limiter,
+    /// Ends a recording and keeps what there is.
+    pub finish: AtomicBool,
+    /// Picture and sound are still in separate files.
+    pub split: AtomicBool,
     /// Part of the global limit, so that no download starves the others.
     pub fair: Limiter,
     /// Limits shared with others, of the queue or the site.
@@ -84,6 +88,8 @@ impl Live {
             useful: AtomicU32::new(0),
             latency: AtomicU32::new(0),
             limiter: Limiter::new(limit),
+            finish: AtomicBool::new(false),
+            split: AtomicBool::new(false),
             fair: Limiter::new(0),
             extra: Mutex::default(),
             written: AtomicU64::new(0),
