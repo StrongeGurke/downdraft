@@ -18,8 +18,18 @@ The interface is native: no browser engine, drawn by the graphics card, open in 
 **Downloads**
 - **Dynamic segmentation** with up to 32 connections per file. Idle connections take over half of the largest remaining
   segment, so all of them stay busy until the end.
+- **Adaptive connections**: a download starts with 8 and only takes more while they make it faster. It backs off when the server
+  refuses, and remembers what worked for each website. Limits are shared fairly, with a priority per download and limits per
+  queue and website.
+- **Focus mode** slows things down while you play or work, by hand, when a program fills the screen or on battery.
+- **History and statistics**: search everything that has finished, load it again, see totals per website, type and day, export
+  as CSV or JSON.
+- **Duplicates** are pointed out before you download them, with the reason and never by deleting anything.
 - **Reliable resume**, checked against size, ETag and modification date, and expired links can be replaced.
-- **HLS video streams** (`.m3u8`), including AES-128, saved as a single file.
+- **HLS video streams** (`.m3u8`), including AES-128, saved as a single file. Separate audio tracks are joined with FFmpeg,
+  subtitles are saved beside the video, and live streams can be recorded.
+- **Tags, priorities and profiles**, a backup of your settings without any password, and safe unpacking that refuses
+  archives which would leave their folder or fill the disk.
 - **Queues, schedules and speed limits**, batch downloads from lists or ranges such as `file[001-250].zip`.
 - **Metadata and logos**: every download shows where it comes from. Logos of well-known sites are included, others can be fetched from
   the site itself if you want that.
@@ -46,6 +56,8 @@ The interface is native: no browser engine, drawn by the graphics card, open in 
 - Or leave a download in the cloud, at TorBox optionally in AirLock, and fetch it later. You decide for each download or once for all.
 - **Play** videos and music from the cloud in a small player or in your own one, without saving them. This follows your VPN, proxy or
   Tor setting as well.
+- **Cached only**, if you like: nothing new is downloaded in the cloud. Downdraft asks TorBox, Premiumize.me and Offcloud
+  whether they have a torrent already and takes the best one.
 - TorBox in full: files, ZIP links, names and tags, AirLock, queue, feeds, converted streams and what is cached already.
 - Copy finished files to **Proton Drive, Google Drive, OneDrive, Dropbox, MEGA, Nextcloud, S3, SFTP** and more, 26 kinds in all.
   Files are saved on your PC first.
@@ -58,7 +70,9 @@ The interface is native: no browser engine, drawn by the graphics card, open in 
 - Private downloads, HTTPS only, removal of tracking parameters, no referrer, automatic clearing of the list.
 
 **Everyday use**
-- **Browser extension** for Firefox and Chrome. It needs no pairing and starts the app by itself.
+- **Browser extension** for Firefox and Chrome. It needs no pairing and starts the app by itself, has rules for single
+  websites and lets you pick the media of a page.
+- The **player** has keyboard shortcuts, speed control, picture in picture and remembers where you were.
 - **Updates install themselves** in the background.
 - The window is closed completely in the tray, so Downdraft needs only about 10 MB of memory there.
 - A setup assistant, dark and light theme, English and German.
@@ -110,7 +124,8 @@ No telemetry, no accounts, no servers of ours. [PRIVACY.md](PRIVACY.md) lists ev
   accounts. Please report anything that does not work.
 - Usenet downloads and videos from pages can only be played when they are finished, because their parts arrive in no useful order or in
   separate files.
-- Not supported: live streams, DRM-protected media, HLS streams with separate audio tracks, FTP. Only Windows is tested.
+- Live recording does not handle streams with a separate audio track, and they cannot be played before they are finished.
+- Not supported: DRM-protected media, FTP. Only Windows is tested.
 
 ## Development
 

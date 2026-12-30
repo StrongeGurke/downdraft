@@ -10,6 +10,12 @@ encrypted with your Windows account (DPAPI) and are never shown again in the app
 trackers you add. You can have finished downloads removed from
 the list after some days or on exit, and private downloads never stay in it.
 
+The history of finished downloads (turn it off under Settings, General) and what has worked for each website (Settings, Transfers)
+stay in the same folder. Neither holds cookies, passwords or keys, addresses in the history are stripped of parts that look like
+one, and private downloads are in neither. Both follow "remove after some days" and "clear on exit" for the history. An export of
+the history contains no addresses and no folders. A backup contains your settings, but no passwords, keys, cookies or proxy
+sign-in.
+
 ## Whom Downdraft contacts
 
 | When | Who | Turn it off |
@@ -17,6 +23,7 @@ the list after some days or on exit, and private downloads never stay in it.
 | You download something | the servers, peers, trackers or news servers involved | – |
 | Every 12 hours | GitHub, to look for a new version | Settings, General, Update automatically |
 | You add a cloud account or storage | that provider, with your key | remove the account |
+| You add a torrent and have chosen a cloud account for torrents, or you press **Ask services** | the providers that can tell whether they have it, with its hash or link | Settings, Cloud accounts |
 | You search | only the sources you have added and turned on, see below | Settings, Search sources |
 | You allow logos of other sites (off at first) | the site the download comes from, along the same route | Settings, Appearance |
 | You add trackers of your own | those trackers | remove them |
@@ -58,10 +65,12 @@ up to 32 MB are sent as well, without their name, and VirusTotal shares them wit
 ## Playing
 
 The player only talks to Downdraft on your PC, which fetches the data along your chosen route. Nothing is saved except
-what you are downloading anyway.
+what you are downloading anyway. The player remembers position, volume and speed in its own window on this PC, not for private
+downloads and not if the history is off.
 
 ## Browser extension
 
 The extension hands the address of a download, its file name, the page it came from and the site's cookies to the Downdraft app
 on the same PC, because downloads behind a login need them. For this it uses the browser's native messaging. It sends nothing to
-anyone else and ignores private windows. The list of media on a page is only kept until you close the tab.
+anyone else. It does not watch private tabs; a download you send from a private window is marked private and leaves no history.
+The list of media on a page is only kept until you close the tab.

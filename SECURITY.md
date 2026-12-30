@@ -11,6 +11,10 @@ latest version receives fixes, and Downdraft installs it by itself.
 - **Downloads** carry the mark of the web, are scanned by Microsoft Defender before they get their final name, and programs that
   pretend to be documents trigger a warning.
 - **Names from the internet** (servers, torrents, NZB files, archives) can never lead out of the download folder.
+- **Archives** are listed before they are unpacked. Paths that leave the folder, links, too many or too large files and
+  suspicious compression are refused, the disk is watched while unpacking, and the result is scanned again.
+- **Backups** never contain credentials. Restoring shows what changes and saves the current state first.
+- **Cached only** is checked by the engine right before something is handed to a cloud service.
 - **Credentials** are encrypted with DPAPI, are not readable by the interface, and are not sent to another host after a redirect.
 - **VPN, proxy and Tor** are enforced inside of the engine. If the chosen way is missing, nothing is sent.
 - **Browser link**: browsers only let the Downdraft extension start the helper. The helper and the app prove to each other that

@@ -19,6 +19,14 @@ player/           page of the small player window
 | `engine.rs` | list, queues, scheduling, starting and stopping jobs, saving |
 | `job.rs` | one HTTP download: first request, workers, retries, writing |
 | `segments.rs` | which connection loads which bytes |
+| `adaptive.rs` | how many connections a download is worth |
+| `limiter.rs` | token buckets and fair shares of a limit |
+| `hosts.rs` | what has worked for each server |
+| `history.rs` | finished downloads and totals, without anything that looks like a credential |
+| `duplicates.rs` | whether something has been downloaded before |
+| `archive.rs` | checks archives before 7-Zip unpacks them, and watches them while it does |
+| `power.rs` | full screen and battery, for focus mode |
+| `backup.rs` | settings and queues as a file, never credentials |
 | `hls.rs` | playlists, parallel media segments, AES-128 |
 | `torrent/` | torrents with librqbit, one session per download |
 | `usenet/` | NZB, NNTP, yEnc, PAR2 and unpacking |
@@ -56,6 +64,13 @@ player/           page of the small player window
 On resume the first request carries `If-Range`. If the server sends anything but the expected range, the download stops with
 the error `changed` instead of mixing two versions.
 
+### Connections
+
+A download starts with 8 connections. Every 1.5 seconds `adaptive::Controller` looks at the speed: it adds connections while the
+last step brought at least 8 percent, holds otherwise, and steps back when the server answers 429 or 503 or a limit is what holds
+the speed. Small files get fewer. `hosts.rs` keeps the best number per website; it is only a hint for where to start. Rules of the
+user, the limit of the queue and focus mode come on top, and the global limit is divided by priority among those who can use it.
+
 ### Decisions
 
 - **HTTP/1.1 only.** HTTP/2 would put all segments on one TCP connection and cancel out the benefit of segmentation.
@@ -84,7 +99,7 @@ something is playing.
 
 `Engine::play` returns an address on 127.0.0.1. Finished files are served from disk. Torrents load the pieces that are needed next first. HTTP
 downloads are served from the parts on disk, and gaps are fetched directly from the server, which needs range support. Streams are
-served as they grow. Usenet and yt-dlp have to finish first.
+served as they grow. Usenet, yt-dlp and streams with a separate audio track have to finish first.
 
 ## Search
 
@@ -97,6 +112,9 @@ keys, so the engine keeps them and the window only sees numbers.
 Every item has one route: its own, that of its file type, or the global one. `net/` turns it into a client that can only use that
 way. For torrents an internal gate passes peers and trackers on through the proxy or Tor, UDP trackers and DHT are off there, and
 there is never a listening socket. If a route cannot be set up the item fails with `unprotected`; there is no fallback.
+
+Cached-only mode is enforced in `providers/`, right before something would be submitted: only a documented cache check that says
+yes lets it through.
 
 ## Terms
 
