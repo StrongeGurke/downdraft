@@ -217,6 +217,43 @@ async fn proxies_carry_everything_or_nothing_happens() {
     assert!(seen.len() > s.announces.load(SeqCst), "the tracker was asked directly");
 }
 
+/// A finished torrent is passed on, survives a restart and stops at its goal.
+#[tokio::test(flavor = "multi_thread")]
+async fn shares_what_is_finished() {
+    let data = sample(600_000);
+    let s = swarm("shared.bin", &[("", data.clone())]).await;
+    let d = tempfile::tempdir().unwrap();
+    let e = engine(d.path());
+    let id = e
+        .add(vec![NewDownload { seed: Some(SeedRule { mode: SeedMode::Ratio, ratio: 1.0, hours: 0 }), ..source(&s) }], true)
+        .unwrap()[0];
+    let item = finished(&e, id).await;
+    assert!(item.seeding && item.status == Status::Completed, "{item:?}");
+    s.session.stop().await;
+    e.shutdown().await.unwrap();
+    drop(e);
+
+    // Someone new who only knows the tracker's address of the old seeder.
+    let there = tempfile::tempdir().unwrap();
+    let options = SessionOptions {
+        dht: None,
+        disable_trackers: true,
+        disable_local_service_discovery: true,
+        listen: Some(ListenerOptions { listen_addr: SocketAddr::from((Ipv4Addr::LOCALHOST, s.peer_port)), ..Default::default() }),
+        ..Default::default()
+    };
+    let other = Session::new_with_opts(there.path().into(), options).await.unwrap();
+    let add = AddTorrentOptions { disable_trackers: true, ..Default::default() };
+    let handle = other.add_torrent(AddTorrent::from_bytes(s.torrent.clone()), Some(add)).await.unwrap().into_handle().unwrap();
+    let e = Engine::start(d.path().join("state.json"), d.path().join("dl")).unwrap();
+    tokio::time::timeout(Duration::from_secs(40), handle.wait_until_completed()).await.expect("nobody shared it").unwrap();
+    let item = wait(&e, id, "the goal", |i| !i.seeding).await;
+    assert!(item.uploaded >= 600_000);
+    assert!(std::fs::read(item.path()).unwrap() == data, "sharing changed the file");
+    e.remove(&[id], false).await.unwrap();
+    assert!(!d.path().join("sources").join(format!("{id}.torrent")).exists());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn needs_consent_and_a_valid_source() {
     let s = swarm("x.bin", &[("", sample(1000))]).await;

@@ -12,7 +12,7 @@ use crate::{
     model::{FileEntry, Item, SourceKind, Stage},
     Error, Result,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{sync::atomic::Ordering::Relaxed, time::Duration};
 use url::Url;
@@ -37,6 +37,8 @@ pub struct Provider {
     pub airlock: bool,
     /// Sign in through the browser instead of copying a key.
     pub sign_in: bool,
+    /// Names, tags, a queue, feeds and exports.
+    pub manage: bool,
 }
 
 const NONE: Provider = Provider {
@@ -50,6 +52,7 @@ const NONE: Provider = Provider {
     library: true,
     airlock: false,
     sign_in: false,
+    manage: false,
 };
 
 pub const PROVIDERS: [Provider; 9] = [
@@ -62,6 +65,7 @@ pub const PROVIDERS: [Provider; 9] = [
         links: false,
         airlock: true,
         sign_in: true,
+        manage: true,
         ..NONE
     },
     Provider { id: "realdebrid", name: "Real-Debrid", key_url: "https://real-debrid.com/apitoken", ..NONE },
@@ -99,6 +103,9 @@ pub struct AccountInfo {
     pub plan: String,
     /// Unix seconds or an ISO date, as the service puts it.
     pub expires: String,
+    /// Bytes loaded there so far and what is in permanent storage.
+    pub downloaded: u64,
+    pub airlocked: u64,
 }
 
 /// Something handed over to a service.
@@ -129,7 +136,32 @@ pub struct Remote {
     pub ready: bool,
     pub failed: bool,
     pub airlocked: bool,
+    /// Waits for a free place at the service.
+    pub queued: bool,
+    pub tags: Vec<String>,
+    /// What the service says about it.
+    pub state: String,
     pub files: Vec<RemoteFile>,
+}
+
+/// A feed the service watches.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Feed {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub kind: String,
+    pub minutes: u64,
+    pub paused: bool,
+}
+
+/// How to play a file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Playable {
+    pub url: Url,
+    pub audios: Vec<String>,
+    pub subtitles: Vec<String>,
 }
 
 /// Direct address of a file.
@@ -268,7 +300,7 @@ pub async fn run(ctx: &Ctx, item: &Item) -> Result<()> {
                 None => Order::Link(item.url.clone()),
             };
             // Not repeated on errors: the service may have taken the order.
-            let id = ctx.cancellable(api.submit(order(), &item.secrets.password)).await??;
+            let id = ctx.cancellable(api.submit(order(), &item.secrets.password, engine.settings().torrent.seed.mode)).await??;
             engine.update_item(item.id, |i| i.remote_id = Some(id.clone()));
             id
         }

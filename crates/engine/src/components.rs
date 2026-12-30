@@ -40,7 +40,7 @@ pub struct Component {
     program: &'static str,
 }
 
-pub const COMPONENTS: [Component; 4] = [
+pub const COMPONENTS: [Component; 7] = [
     Component {
         id: "tor",
         name: "Tor Expert Bundle",
@@ -92,6 +92,45 @@ pub const COMPONENTS: [Component; 4] = [
         hash: "c68f2725b21bd8eddf83b816a059beeab4f1d2f0bb459e6bb53d1b1b972ea971e9d9f191d9cb2aa41f6560c04936aa60f28bb6382191cb0e4e51dd41d36c8bed",
         package: Package::Program,
         program: "proton-drive.exe",
+    },
+    Component {
+        id: "yt-dlp",
+        name: "yt-dlp",
+        version: "2026.12.12",
+        publisher: "yt-dlp",
+        license: "Unlicense, GPL-3.0-or-later",
+        url: "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp.exe",
+        mirror: None,
+        size: 23_676_803,
+        hash: "4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6",
+        package: Package::Program,
+        program: "yt-dlp.exe",
+    },
+    Component {
+        id: "ffmpeg",
+        name: "FFmpeg",
+        version: "9.1",
+        publisher: "Gyan Doshi, FFmpeg",
+        license: "GPL-3.0-or-later",
+        url: "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+        mirror: None,
+        size: 119_467_219,
+        hash: "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+        package: Package::Archive,
+        program: "bin/ffmpeg.exe",
+    },
+    Component {
+        id: "deno",
+        name: "Deno",
+        version: "2.9.10",
+        publisher: "Deno Land",
+        license: "MIT",
+        url: "https://github.com/denoland/deno/releases/download/v2.9.10/deno-x86_64-pc-windows-msvc.zip",
+        mirror: None,
+        size: 44_231_544,
+        hash: "a450f28de01bcad49005eb4a1963883e871c19a0a1f642292882e5d079f3482d",
+        package: Package::Archive,
+        program: "deno.exe",
     },
 ];
 
@@ -240,7 +279,7 @@ mod tests {
 
     /// Downloads the real packages, so it only runs on the build server.
     #[tokio::test]
-    #[ignore = "downloads about 100 MB"]
+    #[ignore = "downloads about 350 MB"]
     async fn installs_everything() {
         let d = tempfile::tempdir().unwrap();
         let client = reqwest::Client::new();

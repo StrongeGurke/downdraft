@@ -1,6 +1,7 @@
 //! Every provider against a stand-in that answers like its documentation.
 
 use super::*;
+use crate::model::SeedMode;
 use crate::{Engine, NewDownload, Route, ScanMode, Status};
 use serde_json::json;
 use std::{
@@ -213,7 +214,7 @@ async fn every_provider_goes_from_order_to_link() {
         let (base, log) = serve(table(entries)).await;
         let api = api(id, &base);
         let step = |s: &str, e: Error| -> ! { panic!("{id} {s}: {e}, {:?}", log.lock().unwrap()) };
-        let order = api.submit(Order::Magnet(MAGNET.into()), "").await.unwrap_or_else(|e| step("submit", e));
+        let order = api.submit(Order::Magnet(MAGNET.into()), "", SeedMode::Never).await.unwrap_or_else(|e| step("submit", e));
         let r = api.status(&order).await.unwrap_or_else(|e| step("status", e));
         assert!(r.ready && !r.failed && r.files.len() == 1, "{id}: {r:?}");
         assert!((r.progress - 1.0).abs() < 0.001, "{id}: {r:?}");
@@ -267,7 +268,7 @@ async fn host_lists_and_odd_ids() {
     .await;
     assert_eq!(api("premiumize", &base).hosts().await.unwrap(), ["h0.example", "host.example"]);
     // Ids become part of addresses, so they must not change the path.
-    assert!(api("realdebrid", &base).submit(Order::Magnet(MAGNET.into()), "").await.is_err());
+    assert!(api("realdebrid", &base).submit(Order::Magnet(MAGNET.into()), "", SeedMode::Never).await.is_err());
     let odd = Remote { files: vec![RemoteFile { path: "../../C:/x/..".into(), ..Default::default() }], ..Default::default() };
     assert!(crate::bundle::inside(std::path::Path::new("r"), &odd.entries()[0].path).is_ok());
 }

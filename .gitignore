@@ -10,3 +10,4 @@ dist/
 .idea/
 src-tauri/gen/
 dist-extension/
+CLAUDE.local.md

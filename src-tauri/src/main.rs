@@ -220,6 +220,9 @@ fn forward_events(app: AppHandle, engine: Arc<Engine>) {
                     finished(&app, &engine, *id, *ok);
                 }
                 Event::Item(_) if idle() => set_taskbar(&app, None),
+                Event::SignInPage(url) => {
+                    let _ = app.opener().open_url(url, None::<&str>);
+                }
                 Event::QueueDone { .. } => {
                     show_window(&app);
                     tell(&app, "engine", &event);
@@ -245,7 +248,8 @@ fn set_taskbar(app: &AppHandle, percent: Option<u64>) {
 fn finished(app: &AppHandle, engine: &Engine, id: u64, ok: bool) {
     let Ok(item) = engine.item(id) else { return };
     let settings = engine.settings();
-    if ok && !item.moved {
+    let flagged = item.report.as_ref().is_some_and(downdraft_engine::Report::is_threat);
+    if ok && !item.moved && !flagged {
         let after = settings.category(&item.category).map_or(AfterAction::None, |c| c.after);
         // Programs are never started by themselves.
         let _ = match after {

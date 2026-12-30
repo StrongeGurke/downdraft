@@ -190,11 +190,11 @@ impl Tools {
     }
 
     /// Signs in through the browser and waits until that is done.
-    pub async fn sign_in(&self, d: &Destination) -> Result<()> {
+    pub async fn sign_in(&self, d: &Destination, show: impl Fn(&str)) -> Result<()> {
         if d.kind == "proton" {
             let mut cmd = self.proton()?;
-            cmd.args(["auth", "login", "--json"]);
-            return output(&mut cmd).await.map(drop);
+            cmd.args(["auth", "login", "--json"]).stdout(Stdio::piped()).stderr(Stdio::piped());
+            return proton_login(cmd, show).await;
         }
         if !service_of(&d.kind)?.fields.is_empty() {
             return Ok(());
@@ -300,6 +300,40 @@ impl Tools {
     }
 }
 
+/// On Windows the program does not manage to open the browser. It prints the
+/// address, though, and then waits until the user has signed in there.
+async fn proton_login(mut cmd: tokio::process::Command, show: impl Fn(&str)) -> Result<()> {
+    let mut child = process::spawn(&mut cmd)?;
+    let mut lines = BufReader::new(child.stdout.take().expect("stdout is piped")).lines();
+    let mut err = child.stderr.take().expect("stderr is piped");
+    let errors = tokio::spawn(async move {
+        let mut text = Vec::new();
+        let _ = err.read_to_end(&mut text).await;
+        String::from_utf8_lossy(&text).into_owned()
+    });
+    let mut last = String::new();
+    while let Ok(Some(line)) = lines.next_line().await {
+        match sign_in_url(&line) {
+            Some(url) => show(&url),
+            None if !line.trim().is_empty() => last = line,
+            None => {}
+        }
+    }
+    if child.wait().await?.success() {
+        return Ok(());
+    }
+    let text = errors.await.unwrap_or_default();
+    Err(refused(if text.trim().is_empty() { &last } else { &text }))
+}
+
+/// Only pages of Proton are ever opened.
+fn sign_in_url(line: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(line).ok()?;
+    let url = url::Url::parse(v["signInUrl"].as_str()?).ok()?;
+    let host = url.host_str()?;
+    (url.scheme() == "https" && (host == "proton.me" || host.ends_with(".proton.me"))).then(|| url.into())
+}
+
 fn encrypted(config: &Path) -> bool {
     std::fs::read_to_string(config).is_ok_and(|t| t.lines().any(|l| l.trim() == "RCLONE_ENCRYPT_V0:"))
 }
@@ -368,6 +402,16 @@ mod tests {
             route: Route::Direct,
             vault: Vault::from([(CONFIG_KEY.into(), crate::random_hex(32))]),
         }
+    }
+
+    #[test]
+    fn only_proton_can_ask_for_a_sign_in() {
+        let ask = |u: &str| sign_in_url(&serde_json::json!({ "signInUrl": u }).to_string());
+        assert!(ask("https://account.proton.me/desktop/login?app=drive#x=1").is_some());
+        for bad in ["http://account.proton.me/", "https://proton.me.evil.example/", "file:///c:/x", "javascript:1"] {
+            assert_eq!(ask(bad), None);
+        }
+        assert_eq!(sign_in_url("Waiting"), None);
     }
 
     #[test]

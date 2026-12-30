@@ -18,6 +18,7 @@ mod model;
 pub mod net;
 mod process;
 mod providers;
+mod reputation;
 mod scan;
 mod schedule;
 mod secret;
@@ -25,17 +26,20 @@ mod segments;
 mod services;
 mod storage;
 mod store;
+mod stream;
 mod torrent;
 mod usenet;
+mod video;
 
 pub use batch::{expand, extract_urls};
 pub use components::Component;
 pub use engine::{Engine, NewDownload, Probe};
 pub use error::{Error, Result};
 pub use model::*;
-pub use providers::{AccountInfo, Provider, Remote, RemoteFile, SignIn, PROVIDERS};
-pub use services::{ComponentState, RouteCheck};
+pub use providers::{AccountInfo, Feed, Provider, Remote, RemoteFile, SignIn, PROVIDERS};
+pub use services::{ComponentState, RouteCheck, StreamInfo, StreamWish};
 pub use storage::{Service, SERVICES};
+pub use video::{Entry, Found};
 
 /// Random bytes from the system as lower-case hex.
 pub fn random_hex(bytes: usize) -> String {
