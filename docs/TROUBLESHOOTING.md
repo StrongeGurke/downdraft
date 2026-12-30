@@ -12,6 +12,13 @@ Get-FileHash .\Downdraft-setup.exe -Algorithm SHA256
 Use the name of the file you have. If the checksum is right and Microsoft Defender still objects, you can report a false
 positive at [Microsoft Security Intelligence](https://www.microsoft.com/en-us/wdsi/filesubmission).
 
+## A threat was found, or a file could not be scanned
+
+The message says what happened to the file. If it was removed by your virus scanner and you are sure it was a false alarm, you can
+restore it under Windows Security, Virus & threat protection, Protection history. "Could not be scanned" means that the check did
+not run or gave no clear answer, for example because another antivirus program has turned Defender off. The file is kept; check it
+yourself before you open it.
+
 ## "The chosen protected connection is not available, so nothing was sent"
 
 This is intended: with proxy, VPN or Tor chosen, Downdraft never falls back to a direct connection. Check under

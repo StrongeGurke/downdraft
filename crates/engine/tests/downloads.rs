@@ -371,8 +371,9 @@ async fn threats_are_not_kept() {
     assert_eq!(good.status, Status::Completed);
     assert_eq!(good.scan, Some(ScanState::Clean), "is Defender running?");
     assert_eq!(bad.status, Status::Failed);
-    assert_eq!(bad.error.as_ref().unwrap().code, "threat");
-    assert!(!bad.path().exists());
+    let code = bad.error.as_ref().unwrap().code.as_str();
+    assert!(matches!(code, "threatDeleted" | "threatRemoved"), "{code}");
+    assert!(!bad.path().exists() && !bad.part_path().exists());
 }
 
 #[tokio::test(flavor = "multi_thread")]

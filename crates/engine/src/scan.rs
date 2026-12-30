@@ -22,8 +22,8 @@ pub fn scanner() -> Option<PathBuf> {
 pub async fn scan(path: &Path) -> ScanState {
     // Tests of what happens after a detection cannot use a real sample.
     #[cfg(test)]
-    if path.is_dir() && path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("dd-test-infected")) {
-        return ScanState::Threat;
+    if let Some(state) = tests::stand_in(path) {
+        return state;
     }
     let Some(tool) = scanner() else { return ScanState::Unknown };
     let state = run(&tool, path, true).await;
@@ -46,18 +46,85 @@ async fn run(tool: &Path, path: &Path, look_only: bool) -> ScanState {
     let limit = Duration::from_secs(30 * 60);
     let Ok(Ok(out)) = tokio::time::timeout(limit, child.wait_with_output()).await else { return ScanState::Unknown };
     let text = String::from_utf8_lossy(&out.stdout);
-    match out.status.code() {
+    verdict(out.status.code(), &text)
+}
+
+fn verdict(code: Option<i32>, output: &str) -> ScanState {
+    match code {
         Some(0) => ScanState::Clean,
-        // 2 stands for a threat as well as for a failed scan. Only errors
-        // print a code such as "0x80508023".
-        Some(2) if !text.contains("0x8") => ScanState::Threat,
+        // 2 stands for a threat as well as for a failed scan. Files are
+        // deleted after a threat, so only an explicit detection counts.
+        Some(2) if names_a_threat(output) => ScanState::Threat,
         _ => ScanState::Unknown,
     }
 }
 
+fn names_a_threat(output: &str) -> bool {
+    let counted = |line: &str| {
+        let Some((_, found)) = line.rsplit_once(" found ") else { return false };
+        let mut words = found.split_whitespace();
+        words.next().and_then(|n| n.parse::<u32>().ok()).is_some_and(|n| n > 0)
+            && words.next().is_some_and(|w| w.starts_with("threat"))
+    };
+    output.contains("LIST OF DETECTED THREATS") || output.lines().any(counted)
+}
+
 #[cfg(all(test, windows))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use std::{os::windows::fs::OpenOptionsExt, sync::Mutex};
+
+    /// Files the stand-in holds open, as a scanner may do.
+    pub(crate) static HELD: Mutex<Vec<std::fs::File>> = Mutex::new(Vec::new());
+
+    /// Verdicts for tests of what follows them, chosen by the name.
+    pub(crate) fn stand_in(path: &Path) -> Option<ScanState> {
+        let name = path.file_name()?.to_string_lossy().into_owned();
+        let kind = name.strip_prefix("dd-test-")?;
+        if path.is_dir() {
+            return match kind {
+                k if k.starts_with("infected") => Some(ScanState::Threat),
+                k if k.starts_with("opaque") => Some(ScanState::Unknown),
+                _ => None,
+            };
+        }
+        if kind.starts_with("virus") {
+            Some(ScanState::Threat)
+        } else if kind.starts_with("quarantine") {
+            std::fs::remove_file(path).unwrap();
+            Some(ScanState::Threat)
+        } else if kind.starts_with("locked") {
+            HELD.lock().unwrap().push(std::fs::OpenOptions::new().read(true).share_mode(0).open(path).unwrap());
+            Some(ScanState::Threat)
+        } else if kind.starts_with("unscannable") {
+            Some(ScanState::Unknown)
+        } else if kind.starts_with("vanished") {
+            std::fs::remove_file(path).unwrap();
+            Some(ScanState::Unknown)
+        } else {
+            None
+        }
+    }
+
+    #[test]
+    fn only_a_named_detection_is_a_threat() {
+        let found = "Scan starting...\r\nScan finished.\r\nScanning C:\\a.exe found 1 threats.\r\n";
+        let listed = "<====LIST OF DETECTED THREATS====>\r\nThreat : Virus:DOS/EICAR_Test_File\r\n";
+        assert_eq!(verdict(Some(2), found), ScanState::Threat);
+        assert_eq!(verdict(Some(2), listed), ScanState::Threat);
+        // A name that looks like an error code does not hide a detection.
+        assert_eq!(verdict(Some(2), "Scanning C:\\0x8.exe found 2 threats."), ScanState::Threat);
+        for failed in [
+            "CmdTool: Failed with hr = 0x80070002. Check MpCmdRun.log for more information",
+            "Scan starting...\r\n",
+            "Scanning C:\\a.exe found no threats.",
+            "",
+        ] {
+            assert_eq!(verdict(Some(2), failed), ScanState::Unknown, "{failed}");
+        }
+        assert_eq!(verdict(Some(0), "Scanning C:\\a found no threats."), ScanState::Clean);
+        assert_eq!(verdict(None, found), ScanState::Unknown);
+    }
 
     #[tokio::test]
     async fn clean_files_pass() {

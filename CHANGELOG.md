@@ -32,6 +32,10 @@ Release notes of each version are in [docs/releases](docs/releases).
 ### Fixed
 
 - Usenet: a backup server could drop out before it was needed, and the download then counted as finished with holes in it.
+- A download with a threat in it could stay behind as a `.ddpart` file although the app said it was not kept.
+- A failed virus scan is no longer taken for a threat, and contents of an archive that could not be scanned no longer count as
+  checked.
+- Messages after a threat say what was deleted, what your scanner removed and what is still there.
 
 ### Changed
 

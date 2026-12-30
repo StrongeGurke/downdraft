@@ -18,7 +18,7 @@ use crate::{
     store::{State, Store},
     stream::{self, Upstream},
     torrent::{self, seed},
-    trackers, usenet, video, Error, Result,
+    trackers, usenet, video, Error, Remains, Result,
 };
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
@@ -1610,6 +1610,17 @@ impl Engine {
             Err(Error::Cancelled) if item.completed_at.is_some() => item.status = Status::Completed,
             Err(Error::Cancelled) => item.status = on_cancel,
             Err(e) => {
+                if let Error::Threat(remains) = e {
+                    item.scan = Some(ScanState::Threat);
+                    if remains != Remains::Left {
+                        // Nothing is left to continue from.
+                        item.downloaded = 0;
+                        item.segments.clear();
+                        item.hls_done = 0;
+                        item.files.iter_mut().for_each(|f| f.done = 0);
+                        let _ = std::fs::remove_file(self.sources().join(format!("{id}.done")));
+                    }
+                }
                 item.error = Some(failure(&e));
                 item.status = Status::Failed;
             }

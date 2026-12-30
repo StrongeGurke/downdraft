@@ -163,7 +163,12 @@ e_network	Dead calm on the line: the server cannot be reached.	Flaute in der Lei
 e_notFound	Vanished into thin air: the file is no longer there.	In Luft aufgelöst: Die Datei ist nicht mehr da.
 e_provider	The provider reported a problem.	Der Anbieter hat ein Problem gemeldet.
 e_status	The server has the wind against it and reported an error.	Der Server hat Gegenwind und meldet einen Fehler.
-e_threat	Bad air: a threat was found and the file was not kept.	Dicke Luft: Es wurde eine Bedrohung gefunden, die Datei wurde nicht behalten.
+e_threat	Bad air: a threat was found.	Dicke Luft: Es wurde eine Bedrohung gefunden.
+e_threatDeleted	Bad air: a threat was found. The download was deleted.	Dicke Luft: Bedrohung gefunden. Der Download wurde gelöscht.
+e_threatLeft	Bad air: a threat was found, but the .ddpart data could not be deleted. Delete it yourself.	Dicke Luft: Bedrohung gefunden, aber die .ddpart-Daten ließen sich nicht löschen. Lösche sie selbst.
+e_threatRemoved	Bad air: a threat was found. Your virus scanner removed the file, see its protection history.	Dicke Luft: Bedrohung gefunden. Dein Virenscanner hat die Datei entfernt, siehe dessen Schutzverlauf.
+e_threatUnpacked	Bad air: a threat in the archive. The unpacked files were deleted, the archive is still there.	Dicke Luft: Bedrohung im Archiv. Die entpackten Dateien wurden gelöscht, das Archiv ist noch da.
+e_threatUnpackedLeft	Bad air: a threat in the archive, and the unpacked files could not be deleted. Delete their folder yourself.	Dicke Luft: Bedrohung im Archiv, und die entpackten Dateien ließen sich nicht löschen. Lösche ihren Ordner selbst.
 e_unprotected	We stay on the ground: the chosen protected connection is not available, so nothing was sent.	Wir bleiben am Boden: Der gewählte geschützte Weg ist nicht verfügbar, deshalb wurde nichts gesendet.
 e_unsupported	Nothing to catch here: no video that can be loaded was found.	Hier ist nichts zu fangen: Es wurde kein ladbares Video gefunden.
 ebook	E-books	E-Books

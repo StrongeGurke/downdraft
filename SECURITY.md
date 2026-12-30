@@ -9,10 +9,13 @@ latest version receives fixes, and Downdraft installs it by itself.
 - **Updates** are signed with a key that is not stored in the repository. The app checks the signature and the version before it
   installs anything.
 - **Downloads** carry the mark of the web, are scanned by Microsoft Defender before they get their final name, and programs that
-  pretend to be documents trigger a warning.
+  pretend to be documents trigger a warning. A file in which Defender names a threat is deleted unless Defender has taken it
+  already; if neither works, the app says that it is still there. A scan that fails is shown as "could not be scanned", never as
+  clean and never as a threat, and the file is kept.
 - **Names from the internet** (servers, torrents, NZB files, archives) can never lead out of the download folder.
 - **Archives** are listed before they are unpacked. Paths that leave the folder, links, too many or too large files and
   suspicious compression are refused, the disk is watched while unpacking, and the result is scanned again.
+  After a threat there, the unpacked files are deleted and the archive stays, which the app says.
 - **Backups** carry keys and passwords only if asked to, encrypted with AES-256-GCM under a key that PBKDF2-SHA-256 derives
   from a password of at least 10 characters (600,000 rounds, both done by Windows). Whoever has such a file can try passwords
   against it at leisure, so a long one matters. Restoring shows what changes and saves the current state first.

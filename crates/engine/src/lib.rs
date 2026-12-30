@@ -46,7 +46,7 @@ pub use batch::{expand, extract_urls};
 pub use components::Component;
 pub use duplicates::{Duplicate, Reason};
 pub use engine::{Engine, NewDownload, Probe};
-pub use error::{Error, Result};
+pub use error::{Error, Remains, Result};
 pub use history::{Record, Summary, Total};
 pub use hosts::HostProfile;
 pub use logos::site;

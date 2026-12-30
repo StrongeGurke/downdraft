@@ -9,7 +9,7 @@ use crate::{
     segments::SegmentTable,
     storage,
     stream::Upstream,
-    torrent, usenet, video, Engine, Error, Result,
+    torrent, usenet, video, Engine, Error, Remains, Result,
 };
 use reqwest::{Client, Response};
 use std::{
@@ -368,7 +368,11 @@ async fn finish(ctx: &Ctx, item: &Item, part: PathBuf) -> Result<Outcome> {
         let state = ctx.cancellable(scan::scan(&part)).await?;
         out.scan = Some(state);
         if state == ScanState::Threat {
-            return Err(Error::Threat);
+            return Err(Error::Threat(remove_infected(&part).await));
+        }
+        // A scanner watching in the background may have been faster.
+        if state == ScanState::Unknown && gone(&part) {
+            return Err(Error::Invalid("the file disappeared during the virus check, an antivirus program may have removed it"));
         }
         if !item.incognito {
             out.report = second_opinion(ctx, &part).await?;
@@ -415,22 +419,11 @@ async fn unpack(ctx: &Ctx, item: &Item, category: &str, path: PathBuf, out: &mut
         out.problem = Some(e);
         return path;
     }
-    // What was inside could not be looked at before. What the scanner objects
-    // to, or was stopped from checking, does not stay. Without a working
-    // scanner the files stay, like any download.
+    // What was inside could not be looked at before.
     if ctx.settings.scan != crate::ScanMode::Off {
         ctx.live.set_stage(Stage::Scanning);
         let found = ctx.cancellable(scan::scan(&into)).await;
-        let problem = match found {
-            Ok(ScanState::Threat) => {
-                out.scan = Some(ScanState::Threat);
-                Some(Error::Threat)
-            }
-            Ok(_) => None,
-            Err(e) => Some(e),
-        };
-        if problem.is_some() {
-            out.problem = if discard(&into).await { problem } else { Some(Error::Invalid(LEFT_BEHIND)) };
+        if !judge_unpacked(&path, &into, found, out).await {
             return path;
         }
     }
@@ -442,7 +435,55 @@ async fn unpack(ctx: &Ctx, item: &Item, category: &str, path: PathBuf, out: &mut
     path
 }
 
-const LEFT_BEHIND: &str = "the unpacked files failed the virus check and could not be deleted, delete their folder yourself";
+/// Acts on the scan of what came out of an archive and says whether it stays.
+/// What the scanner objects to, or was stopped from checking, does not. Without
+/// a working scanner the files stay, like any download, but no longer count as
+/// checked.
+async fn judge_unpacked(archive: &Path, into: &Path, found: Result<ScanState>, out: &mut Outcome) -> bool {
+    match found {
+        Ok(ScanState::Clean) => true,
+        Ok(ScanState::Unknown) => {
+            if out.scan.is_some() {
+                out.scan = Some(ScanState::Unknown);
+            }
+            true
+        }
+        Ok(ScanState::Threat) => {
+            out.scan = Some(ScanState::Threat);
+            let remains = match discard(into).await {
+                false => Remains::Unpacked,
+                true if gone(archive) => Remains::Removed,
+                true => Remains::Archive,
+            };
+            out.problem = Some(Error::Threat(remains));
+            false
+        }
+        Err(e) => {
+            out.scan = Some(ScanState::Unknown);
+            out.problem = Some(if discard(into).await { e } else { Error::Invalid(UNCHECKED_LEFT) });
+            false
+        }
+    }
+}
+
+const UNCHECKED_LEFT: &str =
+    "the unpacked files were not checked for viruses and could not be deleted, delete their folder yourself";
+
+/// Gets rid of a download the scanner has objected to, and tells how that went.
+async fn remove_infected(part: &Path) -> Remains {
+    if gone(part) {
+        Remains::Removed
+    } else if discard(part).await {
+        Remains::Deleted
+    } else {
+        Remains::Left
+    }
+}
+
+/// Whether nothing is there anymore. Being refused a look does not count.
+fn gone(path: &Path) -> bool {
+    path.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
 
 /// Makes a new folder for the contents of an archive. Only a folder made here
 /// may be deleted again, never one that another download or the user has.
@@ -457,17 +498,22 @@ fn claim_folder(dir: &Path, stem: &str) -> std::io::Result<PathBuf> {
     Err(std::io::ErrorKind::AlreadyExists.into())
 }
 
-/// Deletes unpacked files that must not stay, without following links out of
-/// the folder. A scanner or the unpacker may hold one for a moment. Says
-/// whether they are gone.
-async fn discard(into: &Path) -> bool {
+/// Deletes a file or folder that must not stay, without following links out of
+/// it. A scanner or the unpacker may hold it for a moment. Says whether it is
+/// gone.
+async fn discard(path: &Path) -> bool {
     for attempt in 1..=5 {
-        if std::fs::remove_dir_all(into).is_ok() || !into.exists() {
+        if gone(path) {
+            return true;
+        }
+        let folder = path.symlink_metadata().is_ok_and(|m| m.is_dir());
+        let done = if folder { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
+        if done.is_ok() {
             return true;
         }
         tokio::time::sleep(Duration::from_millis(200 * attempt)).await;
     }
-    false
+    gone(path)
 }
 
 /// Asks VirusTotal, for bundles about the files that could do harm. Without an
@@ -826,9 +872,9 @@ mod tests {
     };
 
     /// Answers every request with the same file.
-    fn serve(body: Vec<u8>) -> String {
+    fn serve(name: &str, body: Vec<u8>) -> String {
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = format!("http://{}/dd-test-infected.zip", server.local_addr().unwrap());
+        let address = format!("http://{}/{name}", server.local_addr().unwrap());
         std::thread::spawn(move || {
             for mut peer in server.incoming().flatten() {
                 let mut lines = BufReader::new(peer.try_clone().unwrap()).lines();
@@ -840,10 +886,82 @@ mod tests {
         address
     }
 
-    /// The scanner is stood in for by `scan::scan`, which in tests objects to
-    /// folders of this name: a real sample would be caught in the archive.
+    /// An engine that scans everything and unpacks archives.
+    fn scanning(d: &Path) -> std::sync::Arc<Engine> {
+        let engine = Engine::start(d.join("state.json"), d.join("dl")).unwrap();
+        let mut settings = engine.settings();
+        settings.use_system_proxy = false;
+        settings.scan = ScanMode::All;
+        let archives = settings.categories.iter_mut().find(|c| c.id == "archive").unwrap();
+        archives.after = AfterAction::Extract;
+        engine.set_settings(settings).unwrap();
+        engine
+    }
+
+    async fn ended(engine: &Engine, id: crate::Id) -> Item {
+        let start = std::time::Instant::now();
+        loop {
+            let item = engine.item(id).unwrap();
+            if matches!(item.status, Status::Completed | Status::Failed) {
+                return item;
+            }
+            assert!(start.elapsed() < Duration::from_secs(120), "{item:?}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    async fn fetch(engine: &Engine, name: &str, body: Vec<u8>) -> Item {
+        let url = serve(name, body);
+        let id = engine.add(vec![NewDownload { url, ..Default::default() }], true).unwrap()[0];
+        ended(engine, id).await
+    }
+
+    fn code(item: &Item) -> &str {
+        item.error.as_ref().map_or("", |e| &e.code)
+    }
+
     #[tokio::test]
-    async fn a_threat_inside_an_archive_removes_only_what_was_unpacked() {
+    async fn an_infected_download_does_not_stay_behind() {
+        let d = tempfile::tempdir().unwrap();
+        let engine = scanning(d.path());
+        for (name, expected) in [("dd-test-virus.bin", "threatDeleted"), ("dd-test-quarantine.bin", "threatRemoved")] {
+            let item = fetch(&engine, name, vec![7; 1000]).await;
+            assert_eq!((item.status, code(&item)), (Status::Failed, expected), "{item:?}");
+            assert_eq!((item.scan, item.downloaded), (Some(ScanState::Threat), 0), "{item:?}");
+            assert!(!item.part_path().exists() && !item.path().exists());
+            // Trying again starts over and is judged again.
+            engine.resume(&[item.id]);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert_eq!(ended(&engine, item.id).await.scan, Some(ScanState::Threat));
+            assert!(!item.part_path().exists());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_download_that_cannot_be_deleted_is_admitted() {
+        let d = tempfile::tempdir().unwrap();
+        let engine = scanning(d.path());
+        let item = fetch(&engine, "dd-test-locked.bin", vec![7; 1000]).await;
+        assert_eq!((item.status, code(&item)), (Status::Failed, "threatLeft"), "{item:?}");
+        assert!(item.part_path().exists() && !item.path().exists());
+        crate::scan::tests::HELD.lock().unwrap().clear();
+    }
+
+    #[tokio::test]
+    async fn a_failed_scan_is_neither_clean_nor_a_threat() {
+        let d = tempfile::tempdir().unwrap();
+        let engine = scanning(d.path());
+        let item = fetch(&engine, "dd-test-unscannable.bin", vec![7; 1000]).await;
+        assert_eq!((item.status, code(&item), item.scan), (Status::Completed, "", Some(ScanState::Unknown)), "{item:?}");
+        assert!(item.path().is_file());
+
+        let item = fetch(&engine, "dd-test-vanished.bin", vec![7; 1000]).await;
+        assert_eq!((item.status, code(&item)), (Status::Failed, "invalid"), "{item:?}");
+        assert_ne!(item.scan, Some(ScanState::Threat));
+    }
+
+    #[tokio::test]
+    async fn unpacking_reports_what_became_of_the_files() {
         if crate::archive::tests::tool().is_none() {
             return;
         }
@@ -852,34 +970,46 @@ mod tests {
         let mine = dl.join("dd-test-infected");
         std::fs::create_dir_all(&mine).unwrap();
         std::fs::write(mine.join("mine.txt"), "keep me").unwrap();
-
-        let engine = Engine::start(d.path().join("state.json"), dl.clone()).unwrap();
-        let mut settings = engine.settings();
-        settings.use_system_proxy = false;
-        settings.scan = ScanMode::default();
-        assert!(settings.scan != ScanMode::Off);
-        let archives = settings.categories.iter_mut().find(|c| c.id == "archive").unwrap();
-        archives.after = AfterAction::Extract;
-        engine.set_settings(settings).unwrap();
-
+        let engine = scanning(d.path());
         let zip = crate::archive::tests::zip(&[("inside.txt", 0o100_644, "payload")]);
-        let url = serve(zip.clone());
-        let id = engine.add(vec![NewDownload { url, ..Default::default() }], true).unwrap()[0];
-        let start = std::time::Instant::now();
-        let item = loop {
-            let item = engine.item(id).unwrap();
-            if matches!(item.status, Status::Completed | Status::Failed) {
-                break item;
-            }
-            assert!(start.elapsed() < Duration::from_secs(120), "{item:?}");
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        };
 
-        assert_eq!(item.scan, Some(ScanState::Threat), "{item:?}");
-        assert_eq!(item.error.as_ref().unwrap().code, "threat", "{item:?}");
+        // A threat inside: the archive stays and the message says so.
+        let item = fetch(&engine, "dd-test-infected.zip", zip.clone()).await;
+        assert_eq!((item.status, code(&item)), (Status::Completed, "threatUnpacked"), "{item:?}");
+        assert_eq!(item.scan, Some(ScanState::Threat));
         assert_eq!(std::fs::read(item.path()).unwrap(), zip, "the archive itself stays");
         assert!(!dl.join("dd-test-infected (1)").exists(), "the unpacked files stayed");
         assert_eq!(std::fs::read_to_string(mine.join("mine.txt")).unwrap(), "keep me");
+
+        // Contents nobody could check: kept, but not shown as clean.
+        let item = fetch(&engine, "dd-test-opaque.zip", zip.clone()).await;
+        assert_eq!((code(&item), item.scan), ("", Some(ScanState::Unknown)), "{item:?}");
+        assert!(dl.join("dd-test-opaque").join("inside.txt").is_file());
+
+        // And an ordinary archive is unpacked as before.
+        let item = fetch(&engine, "ordinary.zip", zip).await;
+        assert_eq!((item.status, code(&item)), (Status::Completed, ""), "{item:?}");
+        assert_eq!(std::fs::read_to_string(dl.join("ordinary").join("inside.txt")).unwrap(), "payload");
+    }
+
+    #[tokio::test]
+    async fn what_cannot_be_removed_from_an_archive_is_said() {
+        let d = tempfile::tempdir().unwrap();
+        let (archive, into) = (d.path().join("a.zip"), d.path().join("a"));
+        std::fs::write(&archive, "x").unwrap();
+        std::fs::create_dir(&into).unwrap();
+        std::fs::write(into.join("held"), "x").unwrap();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(into.join("held")).unwrap();
+
+        let mut out = Outcome::default();
+        assert!(!judge_unpacked(&archive, &into, Ok(ScanState::Threat), &mut out).await);
+        assert_eq!(out.problem.as_ref().map(Error::code), Some("threatUnpackedLeft"));
+
+        // A stopped scan is not a detection.
+        let mut out = Outcome { scan: Some(ScanState::Clean), ..Outcome::default() };
+        assert!(!judge_unpacked(&archive, &into, Err(Error::Cancelled), &mut out).await);
+        assert_eq!((out.scan, out.problem.as_ref().map(Error::code)), (Some(ScanState::Unknown), Some("invalid")));
+        drop(held);
     }
 
     #[test]
