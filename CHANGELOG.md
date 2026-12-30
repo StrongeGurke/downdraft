@@ -29,6 +29,10 @@ Release notes of each version are in [docs/releases](docs/releases).
 - FFmpeg only reads the files it is given and only as media, so no playlist can send it past the chosen route.
 - A cache check counts only if the service says it worked.
 
+### Fixed
+
+- Usenet: a backup server could drop out before it was needed, and the download then counted as finished with holes in it.
+
 ### Changed
 
 - New installations no longer offer copied links unless you turn that on.

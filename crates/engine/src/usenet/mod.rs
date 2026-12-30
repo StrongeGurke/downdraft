@@ -169,6 +169,8 @@ struct Job {
 struct Queue {
     waiting: VecDeque<Task>,
     in_flight: usize,
+    /// Workers of the main servers that are still at work.
+    primaries: usize,
 }
 
 impl Job {
@@ -253,7 +255,10 @@ impl Job {
                     return Some(out);
                 }
                 // Something another server fails to deliver may still come up.
-                if q.in_flight == 0 && !q.waiting.iter().any(fits) {
+                // A backup server also waits for what the main servers have
+                // not even asked for yet.
+                let later = backup && q.primaries > 0 && q.waiting.iter().any(|t| t.tried & (1 << s) == 0);
+                if q.in_flight == 0 && !later && !q.waiting.iter().any(fits) {
                     return None;
                 }
             }
@@ -299,6 +304,8 @@ async fn fetch(ctx: &Ctx, job: &Arc<Job>, servers: &[(NewsServer, String)], post
     }
     let all = (1u64 << servers.len()) - 1;
     let primaries = servers.iter().enumerate().filter(|(_, s)| !s.0.backup).fold(0, |m, (i, _)| m | 1 << i);
+    // Counted before the first one runs, so no backup worker leaves too early.
+    job.queue.lock().unwrap().primaries = servers.iter().filter(|s| !s.0.backup).map(|s| s.0.connections.clamp(1, 60)).sum();
     let mut set = JoinSet::new();
     let shared = ctx.clone_light();
     for (s, (server, password)) in servers.iter().enumerate() {
@@ -329,7 +336,11 @@ async fn fetch(ctx: &Ctx, job: &Arc<Job>, servers: &[(NewsServer, String)], post
     // Everyone left while there was still work.
     match last {
         Some(e) if !q.waiting.is_empty() => Err(e),
-        _ => Ok(()),
+        // Whatever was never fetched is missing, never a finished file.
+        _ => {
+            job.missing.fetch_add(q.waiting.len() as u64, Relaxed);
+            Ok(())
+        }
     }
 }
 
@@ -346,6 +357,15 @@ struct Worker {
 
 impl Worker {
     async fn run(self) -> Result<()> {
+        let result = self.work().await;
+        if !self.server.backup {
+            self.job.queue.lock().unwrap().primaries -= 1;
+            self.job.changed.notify_waiters();
+        }
+        result
+    }
+
+    async fn work(&self) -> Result<()> {
         let mut failures = 0;
         loop {
             let e = match self.session(&mut failures).await {
@@ -454,6 +474,25 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_backup_server_waits_for_the_main_one_to_fail() {
+        let job = Job {
+            posts: Vec::new(),
+            root: PathBuf::new(),
+            files: Vec::new(),
+            done: Mutex::default(),
+            queue: Mutex::new(Queue { waiting: [Task { post: 0, article: 0, tried: 0 }].into(), in_flight: 0, primaries: 1 }),
+            changed: Notify::new(),
+            missing: AtomicU64::new(0),
+        };
+        // Server 0 is the main one and has not asked for anything yet.
+        let early = tokio::time::timeout(std::time::Duration::from_millis(50), job.take(1, true, 1)).await;
+        assert!(early.is_err(), "the backup worker gave up before the main server was asked");
+        let asked = job.take(0, false, 1).await.unwrap();
+        job.give_back(asked.into_iter().map(|t| Task { tried: 1, ..t }), 3);
+        assert_eq!(job.take(1, true, 1).await.unwrap().len(), 1);
+    }
 
     #[test]
     fn counts_repair_blocks() {
