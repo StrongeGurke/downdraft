@@ -2,7 +2,7 @@
 
 Release notes of each version are in [docs/releases](docs/releases).
 
-## Unreleased
+## 0.5.0
 
 ### Added
 
