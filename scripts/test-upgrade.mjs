@@ -155,7 +155,11 @@ function kept(was, is, at, lost) {
     for (const key of Object.keys(was)) kept(was[key], is[key], `${at}.${key}`, lost);
   } else if (was !== is) lost.push(`${at}: ${JSON.stringify(was)} -> ${JSON.stringify(is)}`);
 }
-for (const [name, was, is] of [["settings", old.settings, now.settings], ["queues", old.queues, now.queues]]) {
+// The format was raised, which must keep a number of connections chosen by hand.
+ok(now.settings.version > old.settings.version, "the settings were brought up to date");
+ok(now.settings.connections === 6 && now.settings.autoConnections === false, "the chosen number of connections stays fixed");
+const { version: _, ...untouched } = old.settings;
+for (const [name, was, is] of [["settings", untouched, now.settings], ["queues", old.queues, now.queues]]) {
   const lost = [];
   kept(was, is, name, lost);
   ok(!lost.length, `the ${name} are unchanged`, lost.join("; "));
