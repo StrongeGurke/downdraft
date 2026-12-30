@@ -1,6 +1,6 @@
 //! Unpacks archives with 7-Zip.
 
-use crate::{bundle, job::Live, model::ExtractLimits, process, Error, Result};
+use crate::{bundle, file, job::Live, model::ExtractLimits, process, Error, Result};
 use std::{
     path::{Path, PathBuf},
     process::Stdio,
@@ -82,6 +82,10 @@ fn inspect(listing: &str) -> Result<Contents> {
             "Symbolic Link" | "Hard Link" if !value.trim().is_empty() => {
                 return Err(Error::Archive("it contains links"));
             }
+            // Zip files only say so in the permissions they carry.
+            "Attributes" if value.split_whitespace().any(|a| a.len() == 10 && a.starts_with('l')) => {
+                return Err(Error::Archive("it contains links"));
+            }
             _ => {}
         }
     }
@@ -148,6 +152,12 @@ fn size_of(dir: &Path) -> Contents {
     Contents { files: files.len() as u64, bytes: files.iter().map(|f| f.metadata().map_or(0, |m| m.len())).sum() }
 }
 
+fn mark(dir: &Path) {
+    let mut files = Vec::new();
+    let _ = bundle::walk(dir, &mut files);
+    files.iter().for_each(|f| file::mark_of_the_web(f));
+}
+
 pub async fn extract(
     tool: &Path,
     archive: &Path,
@@ -202,7 +212,12 @@ pub async fn extract(
     live.set_percent(None);
     match child.wait().await?.code() {
         // 1: warnings, for example locked files
-        Some(0 | 1) => within(&added(), packed, limits),
+        Some(0 | 1) => {
+            within(&added(), packed, limits)?;
+            // What came out of a download is from the internet as well.
+            mark(into);
+            Ok(())
+        }
         Some(8) => Err(Error::Invalid("not enough memory to unpack the archive")),
         _ => Err(Error::Invalid("the archive could not be unpacked, it is damaged or needs a password")),
     }
@@ -244,9 +259,130 @@ mod tests {
         assert!(s("a.part1.rar") && s("a.7z.001") && !s("a.zip") && !s("a.rar") && !s("party.rar"));
     }
 
+    /// Tests that need 7-Zip must not pass silently on the build server.
+    fn tool() -> Option<PathBuf> {
+        let found = find(Path::new(""));
+        assert!(found.is_some() || std::env::var_os("CI").is_none(), "the build server needs 7-Zip");
+        found
+    }
+
+    /// A tar file with entries of `(name, type, link target or contents)`.
+    fn tar(entries: &[(&str, u8, &str)]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for &(name, kind, value) in entries {
+            let data = if kind == b'0' { value.as_bytes() } else { b"" };
+            let mut head = [0u8; 512];
+            let mut put = |at: usize, v: &[u8]| head[at..at + v.len()].copy_from_slice(v);
+            put(0, name.as_bytes());
+            put(100, b"0000644\0");
+            put(124, format!("{:011o}\0", data.len()).as_bytes());
+            put(136, b"00000000000\0");
+            put(148, b"        ");
+            put(156, &[kind]);
+            if kind != b'0' {
+                put(157, value.as_bytes());
+            }
+            put(257, b"ustar\x0000");
+            let sum: u32 = head.iter().map(|&b| u32::from(b)).sum();
+            head[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+            out.extend_from_slice(&head);
+            out.extend_from_slice(data);
+            out.resize(out.len().next_multiple_of(512), 0);
+        }
+        out.resize(out.len() + 1024, 0);
+        out
+    }
+
+    /// A zip file without compression, with `(name, unix mode, contents)`.
+    fn zip(entries: &[(&str, u32, &str)]) -> Vec<u8> {
+        let crc = |d: &[u8]| {
+            !d.iter().fold(!0u32, |c, &b| (0..8).fold(c ^ u32::from(b), |c, _| (c >> 1) ^ (0xedb8_8320 & (c & 1).wrapping_neg())))
+        };
+        let (mut out, mut index) = (Vec::new(), Vec::new());
+        for &(name, mode, data) in entries {
+            let mut common = vec![20, 0, 0, 0, 0, 0, 0, 0, 0x21, 0];
+            common.extend(crc(data.as_bytes()).to_le_bytes());
+            common.extend((data.len() as u32).to_le_bytes());
+            common.extend((data.len() as u32).to_le_bytes());
+            common.extend((name.len() as u16).to_le_bytes());
+            common.extend([0, 0]);
+            index.extend(*b"PK\x01\x02");
+            // Made on Unix, so the permissions below count.
+            index.extend([20, 3]);
+            index.extend(&common);
+            index.extend([0; 6]);
+            index.extend((mode << 16).to_le_bytes());
+            index.extend((out.len() as u32).to_le_bytes());
+            index.extend(name.as_bytes());
+            out.extend(*b"PK\x03\x04");
+            out.extend(&common);
+            out.extend(name.as_bytes());
+            out.extend(data.as_bytes());
+        }
+        let at = out.len() as u32;
+        let count = (entries.len() as u16).to_le_bytes();
+        out.extend(&index);
+        out.extend(*b"PK\x05\x06\0\0\0\0");
+        out.extend(count);
+        out.extend(count);
+        out.extend((index.len() as u32).to_le_bytes());
+        out.extend(at.to_le_bytes());
+        out.extend([0, 0]);
+        out
+    }
+
+    async fn unpack(name: &str, bytes: &[u8], limits: &ExtractLimits) -> Option<(tempfile::TempDir, Result<()>)> {
+        let tool = tool()?;
+        let d = tempfile::tempdir().unwrap();
+        let archive = d.path().join(name);
+        std::fs::write(&archive, bytes).unwrap();
+        let live = Arc::new(Live::new(0));
+        let done = extract(&tool, &archive, &d.path().join("deep").join("out"), None, limits, &live).await;
+        Some((d, done))
+    }
+
+    #[tokio::test]
+    async fn refuses_hostile_archives_before_writing() {
+        let many = [("a", 0o100_644, "1"), ("b", 0o100_644, "2"), ("c", 0o100_644, "3")];
+        let cases = [
+            ("parent.tar", tar(&[("../evil.txt", b'0', "x")])),
+            ("deeper.tar", tar(&[("a/../../evil.txt", b'0', "x")])),
+            ("root.tar", tar(&[("/evil.txt", b'0', "x")])),
+            ("symlink.tar", tar(&[("l", b'2', "../../target"), ("l/evil.txt", b'0', "x")])),
+            ("hardlink.tar", tar(&[("a", b'0', "x"), ("h", b'1', "a")])),
+            ("parent.zip", zip(&[("../evil.txt", 0o100_644, "x")])),
+            ("symlink.zip", zip(&[("l", 0o120_777, "../../target")])),
+            ("many.zip", zip(&many)),
+            ("broken.zip", zip(&many)[..40].to_vec()),
+            ("garbage.7z", b"7z\xbc\xaf\x27\x1c this is not an archive".to_vec()),
+        ];
+        let limits = ExtractLimits { max_files: 2, ..ExtractLimits::default() };
+        for (name, bytes) in cases {
+            let Some((d, done)) = unpack(name, &bytes, &limits).await else { return };
+            assert!(done.is_err(), "{name} was unpacked");
+            assert!(!d.path().join("deep").exists(), "{name} left something behind");
+            assert!(!d.path().join("evil.txt").exists(), "{name} escaped");
+        }
+    }
+
+    #[tokio::test]
+    async fn marks_what_it_unpacks_as_downloaded() {
+        let bytes = zip(&[("tool.exe", 0o100_644, "MZ"), ("sub/read.me", 0o100_644, "x")]);
+        let Some((d, done)) = unpack("ok.zip", &bytes, &ExtractLimits::default()).await else { return };
+        done.unwrap();
+        let out = d.path().join("deep").join("out");
+        for f in ["tool.exe", "sub/read.me"] {
+            assert!(out.join(f).is_file());
+            if cfg!(windows) {
+                let mark = std::fs::read_to_string(format!("{}:Zone.Identifier", out.join(f).display())).unwrap();
+                assert!(mark.contains("ZoneId=3"), "{f}");
+            }
+        }
+    }
+
     #[tokio::test]
     async fn unpacks_with_password() {
-        let Some(tool) = find(Path::new("")) else { return eprintln!("7-Zip is not installed, skipped") };
+        let Some(tool) = tool() else { return };
         let d = tempfile::tempdir().unwrap();
         std::fs::write(d.path().join("in.txt"), "contents").unwrap();
         let archive = d.path().join("x.7z");
