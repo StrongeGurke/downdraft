@@ -1,9 +1,11 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { api } from "../../lib/api";
+  import { size } from "../../lib/format";
   import { errorText, t } from "../../lib/i18n.svelte";
   import { accountName, store } from "../../lib/store.svelte";
   import type { Account } from "../../lib/types";
+  import CloudFirst from "../CloudFirst.svelte";
   import Icon from "../Icon.svelte";
   import Toggle from "../Toggle.svelte";
 
@@ -26,7 +28,7 @@
     try {
       const i = await api.accountInfo(a.id);
       const until = /^\d+$/.test(i.expires) ? new Date(+i.expires * 1000).toLocaleDateString() : i.expires.slice(0, 10);
-      results[a.id] = { ok: true, text: [t("works"), i.plan, until && t("untilDate", until)].filter(Boolean).join(" · ") };
+      results[a.id] = { ok: true, text: [t("works"), i.plan, i.downloaded && t("loadedThere", size(i.downloaded)), until && t("untilDate", until)].filter(Boolean).join(" · ") };
     } catch (e) {
       results[a.id] = { ok: false, text: errorText(e) };
     }
@@ -80,6 +82,7 @@
     </div>
   {/if}
 {/each}
+<CloudFirst />
 <label class="field"><span>{t("addAccount")}</span>
   <select value="" onchange={(e) => (add(e.currentTarget.value), (e.currentTarget.value = ""))}><option value="">{t("choose")}</option>{#each store.providers as p (p.id)}<option value={p.id}>{p.name}</option>{/each}</select>
 </label>

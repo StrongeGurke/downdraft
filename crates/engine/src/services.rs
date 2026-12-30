@@ -7,7 +7,7 @@ use crate::{
     http,
     model::*,
     net,
-    providers::{self, AccountInfo, Api, Feed, Remote, SignIn},
+    providers::{self, AccountInfo, Api, Feed, Remote, RemoteFile, SignIn},
     reputation::Checker,
     scan,
     storage::{self, Tools},
@@ -306,6 +306,10 @@ impl Engine {
 
     pub async fn airlock(&self, account: &str, id: &str) -> Result<()> {
         self.provider_api(account).await?.airlock(id).await
+    }
+
+    pub async fn remote_files(&self, account: &str, id: &str) -> Result<Vec<RemoteFile>> {
+        Ok(self.provider_api(account).await?.status(id).await?.files)
     }
 
     /// Name, tags and permanent storage of an entry.

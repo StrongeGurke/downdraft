@@ -174,7 +174,9 @@ pub fn restart_bridge(app: &AppHandle) {
         old.abort();
     }
     let _ = std::fs::remove_file(bridge::address_file(&state.data));
-    let _ = native::register(&state.data, on);
+    if !platform::is_trial() {
+        let _ = native::register(&state.data, on);
+    }
     if !on {
         return;
     }
@@ -348,7 +350,9 @@ fn setup(app: &AppHandle, data: PathBuf) -> Result<(), Box<dyn std::error::Error
     build_tray(app, &engine.settings().language)?;
     forward_events(app.clone(), engine);
     restart_bridge(app);
-    let _ = platform::register_types();
+    if !platform::is_trial() {
+        let _ = platform::register_types();
+    }
     platform::watch_clipboard(app.clone());
     updates::run(app.clone());
     started(app, &std::env::args().collect::<Vec<_>>());

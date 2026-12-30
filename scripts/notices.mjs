@@ -24,7 +24,7 @@ const found = [...used].filter((id) => !own.has(id)).map((id) => {
   const p = packages.get(id);
   return { name: p.name, version: p.version, license: p.license ?? "see text", dir: path.dirname(p.manifest_path), url: p.repository ?? "" };
 });
-for (const name of ["svelte", "@tauri-apps/api", "lucide-static", "@fontsource-variable/source-serif-4"]) {
+for (const name of ["svelte", "@tauri-apps/api", "lucide-static", "@fontsource-variable/source-serif-4", "hls.js"]) {
   const dir = path.join("node_modules", name);
   const p = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
   const url = typeof p.repository === "string" ? p.repository : (p.repository?.url ?? "");

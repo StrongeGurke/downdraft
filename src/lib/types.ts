@@ -1,9 +1,31 @@
 export type Status = "queued" | "active" | "paused" | "completed" | "failed";
-export type Kind = "http" | "hls" | "torrent" | "usenet" | "remote";
+export type Kind = "http" | "hls" | "torrent" | "usenet" | "video" | "remote";
 export type FinishAction = "none" | "exit" | "sleep" | "shutdown";
 export type Route = "direct" | "vpn" | "proxy" | "tor";
-export type Stage = "transfer" | "connecting" | "cloud" | "verifying" | "repairing" | "extracting" | "scanning" | "uploading";
-export type Risk = "program" | "disguised";
+export type Stage = "transfer" | "connecting" | "cloud" | "verifying" | "repairing" | "extracting" | "scanning" | "converting" | "uploading";
+export type Risk = "program" | "disguised" | "flagged";
+
+export interface SeedRule {
+  mode: "never" | "ratio" | "time" | "always";
+  ratio: number;
+  hours: number;
+}
+
+export interface VideoOptions {
+  quality: string;
+  container: "auto" | "mp4" | "mkv";
+  audio: string;
+  subtitles: boolean;
+  languages: string;
+  metadata: boolean;
+}
+
+export interface SeedProgress {
+  id: number;
+  speed: number;
+  uploaded: number;
+  peers: number;
+}
 
 export interface Failure {
   code: string;
@@ -47,6 +69,9 @@ export interface Item {
   files: FileEntry[];
   uploaded: number;
   scan: "clean" | "threat" | "unknown" | null;
+  report: { flagged: number; total: number; hash: string } | null;
+  seeding: boolean;
+  video: VideoOptions | null;
   moved: boolean;
   incognito: boolean;
   error: Failure | null;
@@ -145,11 +170,15 @@ export interface Settings {
   useSystemProxy: boolean;
   proxyUrl: string;
   vpnInterface: string;
-  torrent: { dht: boolean; upload: boolean; uploadLimit: number; peers: number };
+  torrent: { dht: boolean; upload: boolean; uploadLimit: number; peers: number; seed: SeedRule; seedSites: { host: string; rule: SeedRule }[]; maxSeeding: number };
   usenet: { servers: NewsServer[]; repair: boolean; extract: boolean; cleanup: boolean };
   accounts: Account[];
   destinations: Destination[];
   scan: "off" | "selected" | "all";
+  reputation: "off" | "lookup" | "upload";
+  video: VideoOptions;
+  cloudFirst: string;
+  cloudKeep: boolean;
   privacy: {
     httpsOnly: boolean;
     sendReferrer: boolean;
@@ -168,6 +197,7 @@ export interface Settings {
   theme: "system" | "light" | "dark";
   accent: string;
   effects: "full" | "reduced" | "off";
+  mascot: boolean;
   language: "de" | "en";
   browserIntegration: boolean;
   confirmBrowser: boolean;
@@ -192,6 +222,8 @@ export interface NewDownload {
   airlock?: boolean;
   upload?: string | null;
   incognito?: boolean;
+  video?: VideoOptions | null;
+  seed?: SeedRule | null;
   username?: string;
   password?: string;
   cookie?: string;
@@ -208,6 +240,8 @@ export interface Probe {
   duplicate: number | null;
   files: FileEntry[];
   source: string | null;
+  page: boolean;
+  video: { title: string; size: number | null; heights: number[]; entries: { url: string; title: string }[] } | null;
 }
 
 export interface Provider {
@@ -221,6 +255,7 @@ export interface Provider {
   library: boolean;
   airlock: boolean;
   signIn: boolean;
+  manage: boolean;
 }
 
 export interface Service {
@@ -250,7 +285,27 @@ export interface Remote {
   ready: boolean;
   failed: boolean;
   airlocked: boolean;
-  files: { path: string; size: number }[];
+  queued: boolean;
+  tags: string[];
+  state: string;
+  files: { path: string; size: number; reference: string }[];
+}
+
+export interface Feed {
+  id: string;
+  name: string;
+  url: string;
+  kind: string;
+  minutes: number;
+  paused: boolean;
+}
+
+export interface StreamInfo {
+  url: string;
+  playlist: boolean;
+  original: boolean;
+  audios: string[];
+  subtitles: string[];
 }
 
 export interface Interface {
@@ -286,6 +341,8 @@ export type EngineEvent =
   | { type: "item"; data: Item }
   | { type: "removed"; data: number }
   | { type: "progress"; data: Progress[] }
+  | { type: "seeds"; data: SeedProgress[] }
+  | { type: "signInPage"; data: string }
   | { type: "queues"; data: Queue[] }
   | { type: "settings"; data: Settings }
   | { type: "finished"; data: { id: number; ok: boolean } }

@@ -70,7 +70,6 @@
     border-radius: 8px;
     background: none;
     color: var(--dim);
-    transition: background 0.2s, color 0.2s;
   }
   .days .on {
     border-color: transparent;

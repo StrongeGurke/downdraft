@@ -638,6 +638,7 @@ pub struct Settings {
     pub accent: String,
     /// `full`, `reduced` or `off`.
     pub effects: String,
+    pub mascot: bool,
     pub language: String,
     pub browser_integration: bool,
     /// Ask before starting downloads that were caught by the browser extension.
@@ -719,6 +720,7 @@ impl Default for Settings {
             theme: "dark".into(),
             accent: "leaf".into(),
             effects: "full".into(),
+            mascot: true,
             language: "en".into(),
             browser_integration: true,
             confirm_browser: true,

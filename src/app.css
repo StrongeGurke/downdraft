@@ -1,16 +1,10 @@
-/* The accent follows the wind-map scale: calm blue, green, yellow, orange. */
-@property --hue {
-  syntax: "<number>";
-  inherits: true;
-  initial-value: 235;
-}
-
+/* Colours follow the mascot: ink violet hair, green eyes, coral and gold. */
 :root {
+  --hue: 155;
   --a: oklch(var(--al) var(--ac) var(--hue));
   --a-soft: oklch(var(--al) var(--ac) var(--hue) / 0.16);
-  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-  /* A spring that overshoots once, sampled from a damped oscillation. */
-  --spring: linear(0, 0.057 4%, 0.2 8%, 0.576 16.5%, 0.878 25%, 1.024 32%, 1.072 38.5%, 1.066 46%, 1.021 59%, 0.997 72%, 0.996 84%, 1);
+  --coral: oklch(var(--al) 0.13 20);
+  --gold: oklch(var(--al) 0.12 85);
   --radius: 10px;
   font: 400 14.5px/1.4 "Source Serif 4 Variable", "Source Serif 4", Georgia, "Times New Roman", serif;
   font-optical-sizing: auto;
@@ -18,7 +12,6 @@
   -webkit-font-smoothing: antialiased;
   color: var(--text);
   background: var(--bg);
-  transition: --hue 1.2s linear;
   user-select: none;
   -webkit-user-select: none;
 }
@@ -26,36 +19,36 @@
 :root,
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --al: 0.81;
-  --ac: 0.125;
-  --on-a: oklch(0.2 0.03 var(--hue));
-  --bg: oklch(0.205 0.02 222);
-  --panel: oklch(0.24 0.022 222);
-  --raised: oklch(0.285 0.024 222);
-  --line: oklch(1 0 0 / 0.08);
-  --hover: oklch(1 0 0 / 0.05);
-  --track: oklch(1 0 0 / 0.09);
-  --text: oklch(0.95 0.008 215);
-  --dim: oklch(0.73 0.02 218);
-  --bad: oklch(0.75 0.14 25);
-  --shadow: 0 18px 50px oklch(0.1 0.02 222 / 0.55);
+  --al: 0.82;
+  --ac: 0.135;
+  --on-a: oklch(0.2 0.04 var(--hue));
+  --bg: oklch(0.198 0.022 285);
+  --panel: oklch(0.236 0.025 285);
+  --raised: oklch(0.288 0.029 285);
+  --line: oklch(0.9 0.04 285 / 0.1);
+  --hover: oklch(0.9 0.04 285 / 0.055);
+  --track: oklch(0.9 0.04 285 / 0.11);
+  --text: oklch(0.955 0.008 285);
+  --dim: oklch(0.745 0.022 285);
+  --bad: oklch(0.75 0.14 20);
+  --shadow: 0 18px 50px oklch(0.1 0.03 285 / 0.6);
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --al: 0.54;
-  --ac: 0.115;
-  --on-a: oklch(0.99 0.005 215);
-  --bg: oklch(0.955 0.009 215);
-  --panel: oklch(0.985 0.004 215);
+  --al: 0.55;
+  --ac: 0.125;
+  --on-a: oklch(0.99 0.005 285);
+  --bg: oklch(0.955 0.01 285);
+  --panel: oklch(0.987 0.004 285);
   --raised: oklch(1 0 0);
-  --line: oklch(0.3 0.04 225 / 0.13);
-  --hover: oklch(0.3 0.04 225 / 0.055);
-  --track: oklch(0.3 0.04 225 / 0.12);
-  --text: oklch(0.26 0.03 228);
-  --dim: oklch(0.47 0.025 225);
-  --bad: oklch(0.53 0.18 27);
-  --shadow: 0 18px 50px oklch(0.3 0.04 225 / 0.22);
+  --line: oklch(0.3 0.05 285 / 0.13);
+  --hover: oklch(0.3 0.05 285 / 0.05);
+  --track: oklch(0.3 0.05 285 / 0.11);
+  --text: oklch(0.26 0.035 285);
+  --dim: oklch(0.47 0.03 285);
+  --bad: oklch(0.54 0.18 22);
+  --shadow: 0 18px 50px oklch(0.3 0.05 285 / 0.22);
 }
 
 *,
@@ -111,14 +104,9 @@ svg.i {
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
-  transition: background 0.15s, border-color 0.15s, color 0.15s, transform 0.45s var(--spring), opacity 0.15s;
 }
 .btn:hover:not(:disabled) {
   background: color-mix(in oklab, var(--raised), var(--text) 8%);
-}
-.btn:active:not(:disabled) {
-  transform: scale(0.95);
-  transition-duration: 0.15s, 0.15s, 0.15s, 0.08s, 0.15s;
 }
 .btn:disabled {
   opacity: 0.45;
@@ -144,35 +132,11 @@ svg.i {
   border-radius: 8px;
   background: none;
   color: var(--dim);
-  transition: background 0.15s, color 0.15s, transform 0.45s var(--spring);
 }
 .icon:hover {
   background: var(--hover);
   color: var(--text);
 }
-.icon:active {
-  transform: scale(0.85);
-}
-/* Symbols answer the pointer with a small movement of their own. */
-:is(.btn, .icon, .entry) > svg.i {
-  transition: transform 0.55s var(--spring);
-}
-:is(.btn, .icon, .entry):hover > :is(.i-plus, .i-x) {
-  transform: rotate(90deg);
-}
-:is(.btn, .icon, .entry):hover > .i-gear {
-  transform: rotate(60deg);
-}
-:is(.btn, .icon, .entry):hover > :is(.i-refresh-cw, .i-rotate-cw) {
-  transform: rotate(180deg);
-}
-:is(.btn, .icon, .entry):hover > :is(.i-play, .i-pause, .i-folder, .i-edit, .i-cloud, .i-trash-2, .i-check) {
-  transform: scale(1.16);
-}
-:is(.btn, .icon, .entry):hover > :is(.i-download, .i-cloud-download, .i-active) {
-  transform: translateY(2px);
-}
-
 .field {
   display: grid;
   gap: 5px;
@@ -280,14 +244,12 @@ textarea {
   background: var(--bg);
   user-select: text;
   -webkit-user-select: text;
-  transition: border-color 0.15s, box-shadow 0.25s;
 }
 input:focus,
 select:focus,
 textarea:focus {
   outline: none;
   border-color: var(--a);
-  box-shadow: 0 0 0 3px var(--a-soft);
 }
 input[type="range"] {
   width: 100%;
@@ -313,41 +275,38 @@ option {
   background-color: var(--dim);
 }
 
-/* Theme changes sweep down through the window. */
-::view-transition-old(root) {
-  animation: none;
+/* A colour of its own: set --c to a hue. */
+.tint {
+  color: oklch(var(--al) var(--ac) var(--c));
 }
-::view-transition-new(root) {
-  animation: sweep 0.55s var(--ease);
+.tile {
+  background: oklch(var(--al) var(--ac) var(--c) / 0.17);
+  color: oklch(var(--al) var(--ac) var(--c));
 }
-@keyframes sweep {
-  from {
-    clip-path: inset(0 0 100% 0);
-  }
+.seg {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg);
 }
-
-/* "Reduced" keeps movement that explains something and drops decoration. */
-:root:not([data-effects="full"]) .decor {
-  display: none !important;
+.seg button {
+  flex: 1;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--dim);
+  font-weight: 600;
+  line-height: 1.15;
 }
-:root[data-effects="off"] :is(*, *::before, *::after),
-:root[data-effects="off"]::view-transition-new(root) {
-  animation-duration: 0.01ms !important;
-  animation-delay: 0s !important;
-  animation-iteration-count: 1 !important;
-  transition-duration: 0.01ms !important;
+.seg button:hover {
+  color: var(--text);
 }
-@media (prefers-reduced-motion: reduce) {
-  .decor {
-    display: none !important;
-  }
-  *,
-  *::before,
-  *::after,
-  ::view-transition-new(root) {
-    animation-duration: 0.01ms !important;
-    animation-delay: 0s !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-  }
+.seg [aria-checked="true"],
+.seg [aria-selected="true"] {
+  background: var(--raised);
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--line);
 }

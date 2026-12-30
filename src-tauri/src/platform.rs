@@ -20,6 +20,12 @@ pub fn data_dir() -> Option<PathBuf> {
     }
 }
 
+/// A development build next to an installed one must not take its place in
+/// Windows and the browsers.
+pub fn is_trial() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("DOWNDRAFT_DATA").is_some()
+}
+
 /// Addresses, torrents and NZB files on the command line.
 pub fn downloads_from(args: &[String]) -> Vec<NewDownload> {
     let mut out = Vec::new();

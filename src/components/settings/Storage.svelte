@@ -21,6 +21,7 @@
   }
   async function run(d: Destination, what: (id: string) => Promise<unknown>) {
     results[d.id] = null;
+    store.signInPage = "";
     try {
       await what(d.id);
       results[d.id] = { ok: true, text: t("works") };
@@ -48,7 +49,7 @@
       {/if}
       <button type="button" class="icon" title={t("remove")} aria-label={t("remove")} onclick={() => remove(d)}><Icon name="trash-2" /></button>
     </div>
-    {#if results[d.id] === null}<p class="busy"><span class="wait"></span>{t(s?.fields.length ? "checkingNow" : "waitBrowser")}</p>
+    {#if results[d.id] === null}<p class="busy"><span class="wait"></span>{t(s?.fields.length ? "checkingNow" : "waitBrowser")}{#if store.signInPage && !s?.fields.length}<button type="button" class="link" onclick={() => store.run(api.openUrl(store.signInPage))}>{t("openPage")}</button>{/if}</p>
     {:else if results[d.id]}<p class={results[d.id]!.ok ? "good" : "bad"}>{results[d.id]!.text}</p>{/if}
     {#if !installed(tool(d))}<ComponentCard id={tool(d)} why={t("whyTool", d.name)} />{/if}
     <div class="grid">

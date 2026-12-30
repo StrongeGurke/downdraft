@@ -1,4 +1,4 @@
-import type { Component, FinishAction, Interface, Loaded, NewDownload, NewsServer, Probe, Queue, Remote, Risk, Route, Settings, Update } from "./types";
+import type { Component, Feed, FinishAction, Interface, Loaded, NewDownload, NewsServer, Probe, Queue, Remote, Risk, Route, Settings, StreamInfo, Update } from "./types";
 
 export interface Backend {
   invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
@@ -61,12 +61,26 @@ export const api = {
   checkNews: (server: NewsServer, password: string | null) => call("check_news", { server, password }),
   installComponent: (id: string) => call<Component[]>("install_component", { id }),
   removeComponent: (id: string) => call<Component[]>("remove_component", { id }),
-  accountInfo: (account: string) => call<{ user: string; plan: string; expires: string }>("account_info", { account }),
+  accountInfo: (account: string) => call<{ user: string; plan: string; expires: string; downloaded: number; airlocked: number }>("account_info", { account }),
   library: (account: string) => call<Remote[]>("library", { account }),
   fetchFromLibrary: (account: string, id: string, files: number[] | null, download: NewDownload) =>
     call<number[]>("fetch_from_library", { account, id, files, download }),
   deleteFromLibrary: (account: string, id: string) => call("delete_from_library", { account, id }),
   airlock: (account: string, id: string) => call("airlock", { account, id }),
+  setSeeding: (ids: number[], on: boolean) => call("set_seeding", { ids, on }),
+  remoteFiles: (account: string, id: string) => call<Remote["files"]>("remote_files", { account, id }),
+  editLibrary: (account: string, id: string, change: { name?: string; tags?: string[]; airlocked?: boolean }) => call("edit_library", { account, id, ...change }),
+  controlLibrary: (account: string, id: string, operation: "reannounce" | "resume" | "start") => call("control_library", { account, id, operation }),
+  remoteMagnet: (account: string, id: string) => call<string>("remote_magnet", { account, id }),
+  remoteLink: (account: string, reference: string) => call<string>("remote_link", { account, reference }),
+  isCached: (account: string, url: string, source: string | null) => call<boolean>("is_cached", { account, url, source }),
+  feeds: (account: string) => call<Feed[]>("feeds", { account }),
+  addFeed: (account: string, feed: Partial<Feed>) => call("add_feed", { account, feed }),
+  controlFeed: (account: string, id: string, operation: "update" | "delete" | "pause" | "resume") => call("control_feed", { account, id, operation }),
+  stream: (account: string, reference: string, wish: { audio?: number; subtitle?: number | null; quality?: number | null; original?: boolean }) =>
+    call<StreamInfo>("stream", { account, reference, wish }),
+  playExternal: (url: string) => call("play_external", { url }),
+  checkReputationKey: () => call("check_reputation_key"),
   startSignIn: (provider: string) =>
     call<{ deviceCode: string; code: string; url: string; interval: number }>("start_sign_in", { provider }),
   finishSignIn: (provider: string, account: string, deviceCode: string) =>

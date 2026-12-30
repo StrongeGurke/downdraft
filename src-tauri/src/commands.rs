@@ -100,6 +100,7 @@ commands![
     delete_from_library,
     airlock,
     set_seeding,
+    remote_files,
     edit_library,
     control_library,
     remote_magnet,
@@ -328,6 +329,11 @@ async fn airlock(s: S<'_>, account: String, id: String) -> Result<()> {
 #[tauri::command]
 async fn set_seeding(s: S<'_>, ids: Vec<Id>, on: bool) -> Result<()> {
     s.engine.set_seeding(&ids, on).await
+}
+
+#[tauri::command]
+async fn remote_files(s: S<'_>, account: String, id: String) -> Result<Vec<RemoteFile>> {
+    s.engine.remote_files(&account, &id).await
 }
 
 #[tauri::command]
