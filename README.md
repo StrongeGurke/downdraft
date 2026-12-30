@@ -92,7 +92,7 @@ questions and starts the app. From then on Downdraft keeps itself up to date. Th
 you about new versions.
 
 You need Windows 10 or 11. The builds are not code-signed, so SmartScreen may show a warning. You can compare the files with
-`SHA256SUMS.txt`.
+`SHA256SUMS.txt`. More in [troubleshooting](docs/TROUBLESHOOTING.md) and about [code signing](docs/SIGNING.md).
 
 Then add the [browser extension](docs/EXTENSION.md).
 
