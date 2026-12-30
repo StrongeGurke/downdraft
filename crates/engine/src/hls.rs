@@ -455,7 +455,13 @@ async fn join(ctx: &Ctx, tool: &Path, path: &Path, sound: &Path) -> Result<()> {
     ctx.live.set_stage(Stage::Converting);
     let out = beside(path, "joined.mp4");
     let mut cmd = process::command(tool);
-    cmd.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i"]).arg(path).arg("-i").arg(sound);
+    cmd.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-y"]);
+    // Both files hold what a server has sent. Neither may turn out to be a list
+    // that makes FFmpeg load something on its own, past the chosen route.
+    for input in [path, sound] {
+        cmd.args(["-protocol_whitelist", "file", "-format_whitelist", "mov,mpegts,aac,mp3,ac3,eac3,matroska,ogg", "-i"]);
+        cmd.arg(input);
+    }
     cmd.args(["-map", "0:v?", "-map", "1:a?", "-c", "copy", "-movflags", "+faststart", "-f", "mp4"]).arg(&out);
     let tree = process::Tree::new();
     let mut child = tree.spawn(&mut cmd)?;
