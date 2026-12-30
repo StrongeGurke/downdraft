@@ -431,6 +431,23 @@ mod tests {
         }
     }
 
+    /// The real program has to tell where to sign in. Nobody does so here.
+    #[tokio::test]
+    #[ignore = "downloads the Proton Drive CLI"]
+    async fn proton_tells_where_to_sign_in() {
+        let d = tempfile::tempdir().unwrap();
+        let t = tools(d.path());
+        components::find("proton").unwrap().install(&reqwest::Client::new(), &t.components, |_| {}).await.unwrap();
+        let dest = Destination { kind: "proton".into(), ..Destination::default() };
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let show = move |u: &str| drop(tx.send(u.to_owned()));
+        tokio::select! {
+            r = t.sign_in(&dest, show) => panic!("ended early: {r:?}"),
+            url = rx.recv() => assert!(url.unwrap().contains("proton.me/")),
+            () = tokio::time::sleep(std::time::Duration::from_secs(90)) => panic!("no address"),
+        }
+    }
+
     /// Uses the real rclone, so it only runs on the build server.
     #[tokio::test]
     #[ignore = "downloads rclone"]
