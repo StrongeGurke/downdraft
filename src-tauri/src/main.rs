@@ -113,6 +113,11 @@ pub fn restart_bridge(app: &AppHandle) {
         let on_message: bridge::OnMessage = Arc::new(move |m| {
             let taken = match m {
                 bridge::Message::Status => false,
+                bridge::Message::Show => {
+                    let handle = app.clone();
+                    let _ = app.run_on_main_thread(move || show(&handle));
+                    false
+                }
                 bridge::Message::Add { downloads, caught } => offer(&app, downloads, caught),
             };
             bridge::Reply { ok: true, taken, version: env!("CARGO_PKG_VERSION") }
@@ -189,6 +194,7 @@ fn tray_menu(app: &AppHandle, language: &str) -> tauri::Result<Menu<Wry>> {
         .separator()
         .item(&item("resume", "Resume all", "Alle fortsetzen")?)
         .item(&item("pause", "Pause all", "Alle anhalten")?)
+        .item(&item("focus", "Focus mode on/off", "Fokusmodus an/aus")?)
         .separator()
         .item(&item("quit", "Quit", "Beenden")?)
         .build()
@@ -213,6 +219,7 @@ fn build_tray(app: &AppHandle, language: &str) -> tauri::Result<()> {
         let with = |s: &[Status]| engine.items().iter().filter(|i| s.contains(&i.status)).map(|i| i.id).collect::<Vec<_>>();
         match e.id().as_ref() {
             "show" => show(app),
+            "focus" => engine.set_focus(!engine.settings().focus.active),
             "resume" => engine.resume(&with(&[Status::Paused, Status::Failed])),
             "pause" => engine.pause(&with(&[Status::Active, Status::Queued])),
             "quit" => quit(app),

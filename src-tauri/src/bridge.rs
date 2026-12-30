@@ -28,6 +28,8 @@ pub const MAX_BODY: usize = 32 * 1024 * 1024;
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Message {
     Status,
+    /// Bring the window to the front.
+    Show,
     Add {
         downloads: Vec<NewDownload>,
         /// Taken over from the browser instead of requested by the user.
