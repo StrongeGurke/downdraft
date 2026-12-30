@@ -190,6 +190,26 @@ fn choice(o: &VideoOptions) -> Vec<String> {
     a
 }
 
+/// Updates yt-dlp now, along the chosen route, and returns its version.
+pub async fn update(root: &Path, net: &Arc<Router>, route: Route, settings: &Settings) -> Result<String> {
+    // The address only says that this call is not about a particular site.
+    let run = |args: &'static [&'static str]| async move {
+        let mut c = command(root, net, route, settings, &http::parse_url("https://github.com/")?).await?;
+        c.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let tree = process::Tree::new();
+        let child = tree.spawn(&mut c)?;
+        let out = tokio::time::timeout(Duration::from_secs(120), child.wait_with_output())
+            .await
+            .map_err(|_| Error::Network("the update did not finish in time".into()))??;
+        if !out.status.success() {
+            return Err(problem(&String::from_utf8_lossy(&out.stderr)));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    };
+    run(&["--update-to", "stable"]).await?;
+    Ok(run(&["--version"]).await?.chars().take(40).collect())
+}
+
 /// yt-dlp replaces itself and checks the checksum of its publisher.
 async fn refresh(ctx: &Ctx, url: &Url) {
     let Ok(tool) = components::find("yt-dlp") else { return };
@@ -227,7 +247,7 @@ pub async fn run(ctx: &Ctx, item: &Item) -> Result<PathBuf> {
     c.args(["--progress-template", "postprocess:DP|"]);
     // The page is read anyway, so its details cost no further request.
     c.args(["--print", "before_dl:DI|%(.{uploader,channel,duration,upload_date,description})j", "--no-simulate"]);
-    c.args(["--concurrent-fragments", &ctx.connections.clamp(1, 16).to_string(), "--retries", &ctx.retries.to_string()]);
+    c.args(["--concurrent-fragments", &ctx.fixed_connections().min(16).to_string(), "--retries", &ctx.retries.to_string()]);
     let limit = ctx.live.allowance();
     if limit > 0 {
         c.args(["--limit-rate", &limit.to_string()]);

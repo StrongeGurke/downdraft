@@ -179,6 +179,11 @@ mod tests {
             ("auth", "password"),
             ("expired", "link"),
             ("threat", "threat"),
+            ("threatDeleted", "deleted"),
+            ("threatLeft", "could not be deleted"),
+            ("threatRemoved", "removed"),
+            ("threatUnpacked", "archive is still there"),
+            ("threatUnpackedLeft", "could not be deleted"),
             ("unprotected", "connection"),
         ] {
             assert!(failure(code, "").contains(word), "{code}");

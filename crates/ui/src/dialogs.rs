@@ -2,8 +2,8 @@
 
 use crate::{
     add,
-    app::{App, Dialog},
-    cloud, island,
+    app::{App, Dialog, Tone},
+    cloud, history, island,
     protocol::Ask,
     settings, stats,
     text::{failure, t, tf},
@@ -91,6 +91,62 @@ fn one(app: &mut App, ctx: &egui::Context, d: &mut Dialog) {
         Dialog::Settings(s) => settings::show(app, ctx, s),
         Dialog::Setup(s) => settings::setup(app, ctx, s),
         Dialog::Stats(s) => stats::show(app, ctx, s),
+        Dialog::History(s) => history::show(app, ctx, s),
+        Dialog::ClearHistory => {
+            if confirm(app, ctx, t("clearHistory"), t("clearHistoryBody"), t("clearHistory")) {
+                app.run(Ask::ClearHistory);
+            }
+        }
+        Dialog::Tags { ids, text } => {
+            let th = app.th;
+            let mut go = false;
+            let end = modal(app, ctx, t("tags"), 430.0, |ui| {
+                body(ui, |ui| {
+                    let r = widgets::input(ui, text, t("tagsHint"));
+                    go = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                });
+                foot(ui, |ui| go |= button(ui, &th, "", t("save"), Look::Main).clicked());
+            });
+            if go {
+                let tags = text.split(',').map(str::trim).filter(|x| !x.is_empty()).map(Into::into).collect();
+                app.run(Ask::SetTags { ids: ids.clone(), tags });
+            }
+            if go || end {
+                app.close();
+            }
+        }
+        Dialog::Import { text, preview, password } => {
+            let p = preview;
+            let counts = [p.queues, p.accounts, p.servers, p.indexers, p.categories, p.presets].map(|n| n.to_string());
+            let mut explain = tf("importBody", &counts.each_ref().map(String::as_str));
+            if !p.changes.is_empty() {
+                explain = format!("{explain}\n{}", tf("importChanges", &[&p.changes.join(", ")]));
+            }
+            explain = format!("{explain}\n{}", t("importSafe"));
+            let (th, keys) = (app.th, p.secrets);
+            let mut go = false;
+            let end = modal(app, ctx, t("backupLoad"), 460.0, |ui| {
+                body(ui, |ui| {
+                    widgets::hint(ui, &th, &explain);
+                    if keys {
+                        widgets::hint(ui, &th, t("importKeys"));
+                        widgets::password(ui, password, t("backupPasswordOld"));
+                    }
+                });
+                foot(ui, |ui| go = button(ui, &th, "", t("restore"), Look::Main).clicked());
+            });
+            if go {
+                let ask = Ask::ImportBackup { text: text.clone(), password: password.clone() };
+                // With a wrong password the dialog stays, nothing was changed.
+                app.ask(ask, |app, _: serde_json::Value| {
+                    app.close();
+                    app.reload();
+                    app.notify(t("imported").into(), Tone::Good, None);
+                });
+            } else if end {
+                app.close();
+            }
+        }
         Dialog::Feeds(s) => cloud::feeds(app, ctx, s),
         Dialog::Remove { ids, files } => remove(app, ctx, ids, files),
         Dialog::Address { id, text } => {
@@ -409,6 +465,11 @@ fn edit_queue(app: &mut App, ctx: &egui::Context, q: &mut Queue, new: bool) {
                     });
                 },
             );
+            widgets::field(ui, &th, t("queueLimit"), |ui| {
+                if let Some(n) = widgets::number(ui, "queue-limit", q.speed_limit / 1024, 0..=10_000_000) {
+                    q.speed_limit = n * 1024;
+                }
+            });
             widgets::toggle(ui, &th, &mut q.schedule.enabled, t("schedule"), "");
             if q.schedule.enabled {
                 let mut stop = q.schedule.stop.clone().unwrap_or_default();

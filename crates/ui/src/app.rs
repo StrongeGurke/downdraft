@@ -1,7 +1,7 @@
 //! State of the window and what happens when something arrives.
 
 use crate::{
-    add, art, cloud, dialogs, island,
+    add, art, cloud, dialogs, history, island,
     protocol::{Ask, Line, Loaded, Request, Tool, UpdateState},
     search, settings, stats,
     text::{self, failure, t, tf},
@@ -35,6 +35,10 @@ pub enum Dialog {
     Settings(settings::State),
     Setup(settings::State),
     Stats(Box<stats::State>),
+    History(Box<history::State>),
+    Tags { ids: Vec<Id>, text: String },
+    ClearHistory,
+    Import { text: String, preview: BackupPreview, password: String },
     Remove { ids: Vec<Id>, files: bool },
     Address { id: Id, text: String },
     Password { id: Id, user: String, password: String },
@@ -172,6 +176,10 @@ pub struct App {
     pub has_scanner: bool,
     pub tools: Vec<Tool>,
     pub update: UpdateState,
+    /// Focus mode is on.
+    pub focused: bool,
+    /// When the running boost ends.
+    pub boost: Option<std::time::Instant>,
     /// Received bytes of programs that are being installed.
     pub installing: BTreeMap<String, u64>,
     pub view: View,
@@ -223,6 +231,8 @@ impl App {
             has_scanner: true,
             tools: Vec::new(),
             update: UpdateState::default(),
+            focused: false,
+            boost: None,
             installing: BTreeMap::new(),
             view: View::Status("all"),
             query: String::new(),
@@ -323,6 +333,8 @@ impl App {
             app.items = l.items.into_iter().map(|i| (i.id, i)).collect();
             (app.queues, app.settings, app.secrets, app.version) = (l.queues, l.settings, l.secrets, l.version);
             (app.has_scanner, app.tools, app.update) = (l.has_scanner, l.tools, l.update);
+            app.focused = l.focused;
+            app.boost = (l.boost > 0).then(|| std::time::Instant::now() + std::time::Duration::from_secs(l.boost));
             app.look();
             app.changes += 1;
             if !app.ready {
@@ -373,6 +385,7 @@ impl App {
 
     fn event(&mut self, e: Event) {
         match e {
+            Event::Focus(on) => self.focused = on,
             Event::Item(i) => {
                 if i.status != Status::Active {
                     self.live.remove(&i.id);
@@ -527,7 +540,11 @@ impl App {
                 .filter(|i| self.fits(i, &self.view))
                 .filter(|i| {
                     words.is_empty()
-                        || words.iter().all(|w| i.file_name.to_lowercase().contains(w) || i.url.to_lowercase().contains(w))
+                        || words.iter().all(|w| {
+                            i.file_name.to_lowercase().contains(w)
+                                || i.url.to_lowercase().contains(w)
+                                || i.tags.iter().any(|t| t.to_lowercase().contains(w))
+                        })
                 })
                 .collect();
             list.sort_by_key(|i| (i.status != Status::Active, std::cmp::Reverse((i.added_at, i.id))));

@@ -1,56 +1,14 @@
 // Tests the extension in a real Firefox together with the real app.
 // Usage: node scripts/test-firefox.mjs <firefox> <downdraft> <extension folder or xpi> <existing work folder>
-import { execFileSync, spawn } from "node:child_process";
-import crypto from "node:crypto";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
-import http from "node:http";
 import path from "node:path";
+import { body, endApps, failed, ok, same, seen, server, sleep, until } from "./browser-test.mjs";
 
 const [firefox, exe, extension, work] = process.argv.slice(2).map((p) => path.resolve(p));
 const root = fs.mkdtempSync(path.join(work, "firefox-"));
 const dirs = Object.fromEntries(["data", "profile", "app", "browser"].map((n) => [n, path.join(root, n)]));
 for (const d of Object.values(dirs)) fs.mkdirSync(d);
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(check, ms = 15_000) {
-  for (const end = Date.now() + ms; Date.now() < end; await sleep(200)) if (await check()) return true;
-  return false;
-}
-let failed = false;
-const ok = (good, what) => {
-  console.log(good ? "ok  " : "FAIL", what);
-  failed ||= !good;
-};
-
-// ---- a website with downloads ----------------------------------------------
-const body = crypto.randomBytes(3_000_000);
-const seen = [];
-const server = http.createServer((q, r) => {
-  const url = new URL(q.url, "http://127.0.0.1:48333");
-  seen.push({ path: url.pathname, method: q.method, cookie: q.headers.cookie ?? "", referer: q.headers.referer ?? "" });
-  if (url.pathname === "/") {
-    r.writeHead(200, { "Content-Type": "text/html", "Set-Cookie": "session=open-sesame" });
-    return r.end(`<a id="big" href="/big.zip">a</a><a id="small" href="/small.zip">b</a><form method="post" action="/form.zip"><button id="form">c</button></form>`);
-  }
-  const data = url.pathname === "/small.zip" ? body.subarray(0, 50_000) : body;
-  if (url.pathname === "/big.zip" && !/session=open-sesame/.test(q.headers.cookie ?? "")) return r.writeHead(403).end();
-  const m = /bytes=(\d+)-(\d*)/.exec(q.headers.range ?? "");
-  const [a, b] = m ? [+m[1], m[2] ? +m[2] + 1 : data.length] : [0, data.length];
-  r.writeHead(m ? 206 : 200, {
-    "Content-Type": "application/zip", "Content-Disposition": "attachment", "Accept-Ranges": "bytes", ETag: '"1"', "Content-Length": b - a,
-    ...(m && { "Content-Range": `bytes ${a}-${b - 1}/${data.length}` }),
-  });
-  // Slow enough that the browser is still busy when the extension steps in.
-  let at = a;
-  const next = () => {
-    if (r.destroyed) return;
-    if (at >= b) return r.end();
-    r.write(data.subarray(at, (at = Math.min(b, at + 150_000))));
-    setTimeout(next, 40);
-  };
-  next();
-});
-await new Promise((r) => server.listen(48333, "127.0.0.1", r));
 
 // ---- the app, once, so that it registers itself with the browser -------------
 const env = { ...process.env, DOWNDRAFT_DATA: dirs.data };
@@ -102,14 +60,6 @@ async function click(id) {
   await call("browsingContext.navigate", { context, url: "http://127.0.0.1:48333/", wait: "complete" });
   await call("script.evaluate", { expression: `document.getElementById("${id}").click()`, target: { context }, awaitPromise: false, userActivation: true });
 }
-/** Also ends the copy that Firefox has started. */
-function endApps() {
-  app.kill();
-  const mine = `Get-CimInstance Win32_Process -Filter "Name='${path.basename(exe)}'" | Where-Object ExecutablePath -eq '${exe}' | ForEach-Object { Stop-Process -Id $_.ProcessId }`;
-  if (process.platform === "win32") execFileSync("powershell", ["-NoProfile", "-Command", mine]);
-}
-const same = (file) => fs.existsSync(file) && fs.readFileSync(file).equals(body);
-
 try {
   await openBrowser();
   const packed = extension.endsWith(".xpi");
@@ -149,7 +99,7 @@ try {
   await call?.("browser.close").catch(() => {});
   await until(() => browser?.exitCode !== null, 5000);
   browser?.kill();
-  endApps();
+  endApps(app, exe);
   server.close();
   process.exit(failed ? 1 : 0);
 }

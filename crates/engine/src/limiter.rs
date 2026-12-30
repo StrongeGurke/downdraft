@@ -55,6 +55,33 @@ impl Limiter {
     }
 }
 
+/// Splits a limit between transfers so that none starves the others. Each
+/// gets a part according to its weight; what one cannot use (`Some` demand)
+/// goes to the rest. No share is ever 0, because that would mean unlimited.
+pub fn fair_shares(limit: u64, wants: &[(u32, Option<u64>)]) -> Vec<u64> {
+    let mut shares = vec![0u64; wants.len()];
+    let mut open: Vec<usize> = (0..wants.len()).collect();
+    let mut left = limit;
+    while !open.is_empty() {
+        let weights: u64 = open.iter().map(|&i| u64::from(wants[i].0.max(1))).sum();
+        let part = |i: usize| (u128::from(left) * u128::from(wants[i].0.max(1)) / u128::from(weights)) as u64;
+        let content: Vec<usize> = open.iter().copied().filter(|&i| wants[i].1.is_some_and(|d| d <= part(i))).collect();
+        if content.is_empty() {
+            for &i in &open {
+                shares[i] = part(i).max(1);
+            }
+            break;
+        }
+        for &i in &content {
+            shares[i] = wants[i].1.unwrap_or(0).max(1);
+        }
+        let given: u64 = content.iter().map(|&i| wants[i].1.unwrap_or(0)).sum();
+        left = left.saturating_sub(given);
+        open.retain(|i| !content.contains(i));
+    }
+    shares
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -78,6 +105,17 @@ mod tests {
         }
         let secs = start.elapsed().as_secs_f64();
         assert!((0.35..0.9).contains(&secs), "took {secs}");
+    }
+
+    #[test]
+    fn shares_fairly_and_by_weight() {
+        assert_eq!(fair_shares(900, &[(1, None), (1, None), (1, None)]), [300, 300, 300]);
+        assert_eq!(fair_shares(900, &[(2, None), (1, None)]), [600, 300]);
+        // What a slow one cannot use goes to the others.
+        assert_eq!(fair_shares(900, &[(1, Some(100)), (1, None), (1, None)]), [100, 400, 400]);
+        assert_eq!(fair_shares(900, &[(1, Some(100)), (1, Some(200))]), [100, 200]);
+        assert_eq!(fair_shares(2, &[(1, None), (1, None), (1, None)]), [1, 1, 1]);
+        assert!(fair_shares(100, &[]).is_empty());
     }
 
     #[tokio::test]

@@ -69,6 +69,149 @@ impl Route {
     }
 }
 
+/// How much of a speed limit a download gets compared to the others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Priority {
+    /// Waits while the focus mode is on.
+    Low,
+    #[default]
+    Normal,
+    High,
+}
+
+impl Priority {
+    pub fn weight(self) -> u32 {
+        match self {
+            Priority::Low => 1,
+            Priority::Normal => 4,
+            Priority::High => 12,
+        }
+    }
+}
+
+/// Holds back while the PC is needed for something else.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Focus {
+    /// Turned on by hand.
+    pub active: bool,
+    /// Turns itself on while a program fills the screen.
+    pub fullscreen: bool,
+    /// Turns itself on while running on battery.
+    pub battery: bool,
+    /// Turns itself on while the network is paid by volume.
+    pub metered: bool,
+    /// Bytes per second, 0 leaves the speed alone.
+    pub speed_limit: u64,
+    pub max_active: usize,
+    pub connections: u32,
+    /// Downloads with low priority wait.
+    pub hold_low: bool,
+}
+
+impl Default for Focus {
+    fn default() -> Self {
+        Self {
+            active: false,
+            fullscreen: false,
+            battery: false,
+            metered: false,
+            speed_limit: 1024 * 1024,
+            max_active: 1,
+            connections: 2,
+            hold_low: true,
+        }
+    }
+}
+
+/// Limits for all downloads from one site.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct HostRule {
+    pub host: String,
+    /// Bytes per second for all of them together, 0 is unlimited.
+    pub speed_limit: u64,
+    pub connections: Option<u32>,
+}
+
+impl HostRule {
+    pub fn covers(&self, host: &str) -> bool {
+        !self.host.is_empty()
+            && (host.eq_ignore_ascii_case(&self.host)
+                || host.len() > self.host.len()
+                    && host.to_ascii_lowercase().ends_with(&format!(".{}", self.host.to_ascii_lowercase())))
+    }
+}
+
+/// What unpacking may produce at most.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ExtractLimits {
+    pub max_gib: u32,
+    pub max_files: u32,
+}
+
+impl Default for ExtractLimits {
+    fn default() -> Self {
+        Self { max_gib: 200, max_files: 100_000 }
+    }
+}
+
+/// A named set of the settings that change with the situation.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Preset {
+    pub id: String,
+    pub name: String,
+    pub limit_enabled: bool,
+    pub speed_limit: u64,
+    pub max_active: usize,
+    pub connections: u32,
+    pub auto_connections: bool,
+    pub max_connections: u32,
+    pub route: Route,
+    pub p2p_route: Route,
+    pub https_only: bool,
+    pub send_referrer: bool,
+    pub torrent_upload_limit: u64,
+}
+
+impl Preset {
+    /// Takes the current values.
+    pub fn capture(s: &Settings, id: &str, name: &str) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            limit_enabled: s.limit_enabled,
+            speed_limit: s.speed_limit,
+            max_active: s.max_active,
+            connections: s.connections,
+            auto_connections: s.auto_connections,
+            max_connections: s.max_connections,
+            route: s.route,
+            p2p_route: s.p2p_route,
+            https_only: s.privacy.https_only,
+            send_referrer: s.privacy.send_referrer,
+            torrent_upload_limit: s.torrent.upload_limit,
+        }
+    }
+
+    pub fn apply(&self, s: &mut Settings) {
+        s.limit_enabled = self.limit_enabled;
+        s.speed_limit = self.speed_limit;
+        s.max_active = self.max_active;
+        s.connections = self.connections;
+        s.auto_connections = self.auto_connections;
+        s.max_connections = self.max_connections;
+        s.route = self.route;
+        s.p2p_route = self.p2p_route;
+        s.privacy.https_only = self.https_only;
+        s.privacy.send_referrer = self.send_referrer;
+        s.torrent.upload_limit = self.torrent_upload_limit;
+    }
+}
+
 /// What an active download is busy with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -460,6 +603,15 @@ pub struct Item {
     pub moved: bool,
     /// Vanishes from the list once finished.
     pub incognito: bool,
+    /// Chosen by the user, for finding and sorting.
+    pub tags: Vec<String>,
+    pub priority: Priority,
+    /// Overrides the setting of the same name.
+    pub cached_only: Option<bool>,
+    /// Keep loading a live stream until it ends or is finished by hand.
+    pub record: bool,
+    /// A finished archive is waiting to be unpacked again.
+    pub unpack: bool,
     pub error: Option<Failure>,
     pub added_at: i64,
     pub completed_at: Option<i64>,
@@ -538,6 +690,8 @@ pub struct Queue {
     pub name: String,
     pub running: bool,
     pub max_active: usize,
+    /// Bytes per second for all downloads of this queue, 0 is unlimited.
+    pub speed_limit: u64,
     pub schedule: Schedule,
     pub on_finish: FinishAction,
 }
@@ -549,6 +703,7 @@ impl Default for Queue {
             name: "Main".into(),
             running: true,
             max_active: 3,
+            speed_limit: 0,
             schedule: Schedule::default(),
             on_finish: FinishAction::None,
         }
@@ -596,6 +751,8 @@ pub struct Category {
     pub route: Option<Route>,
     pub scan: bool,
     pub after: AfterAction,
+    /// Move an archive to the recycle bin once it has been unpacked.
+    pub remove_archive: bool,
     pub browser: BrowserRule,
     pub upload: Option<String>,
 }
@@ -763,7 +920,23 @@ pub struct Settings {
     pub use_category_dirs: bool,
     pub categories: Vec<Category>,
     pub max_active: usize,
+    /// Connections per file when this is not found out automatically.
     pub connections: u32,
+    pub auto_connections: bool,
+    /// Upper end of the automatic choice.
+    pub max_connections: u32,
+    /// Remember what worked for a server.
+    pub learn_hosts: bool,
+    pub host_rules: Vec<HostRule>,
+    pub focus: Focus,
+    /// Only let providers download what they have in their cache.
+    pub cached_only: bool,
+    /// Keep a list of finished downloads beside the current one.
+    pub keep_history: bool,
+    pub presets: Vec<Preset>,
+    pub extract_limits: ExtractLimits,
+    /// Longest recording of a live stream.
+    pub record_hours: u32,
     pub retries: u32,
     pub limit_enabled: bool,
     /// Bytes per second.
@@ -801,6 +974,8 @@ pub struct Settings {
     pub auto_update: bool,
     pub theme: String,
     pub accent: String,
+    /// One line per download in the list.
+    pub compact: bool,
     /// `full`, `reduced` or `off`.
     pub effects: String,
     pub language: String,
@@ -812,7 +987,7 @@ pub struct Settings {
 }
 
 pub const MAX_CONNECTIONS: u32 = 32;
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 /// What a common browser sends. A name of our own would make every download
 /// recognizable.
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0";
@@ -856,6 +1031,16 @@ impl Default for Settings {
             categories: default_categories(),
             max_active: 4,
             connections: 8,
+            auto_connections: true,
+            max_connections: 16,
+            learn_hosts: true,
+            host_rules: Vec::new(),
+            focus: Focus::default(),
+            cached_only: false,
+            keep_history: true,
+            presets: Vec::new(),
+            extract_limits: ExtractLimits::default(),
+            record_hours: 12,
             retries: 6,
             limit_enabled: false,
             speed_limit: 5 * 1024 * 1024,
@@ -878,12 +1063,13 @@ impl Default for Settings {
             cloud_keep: false,
             privacy: Privacy::default(),
             consent: Consent::default(),
-            watch_clipboard: true,
+            watch_clipboard: false,
             notifications: true,
             close_to_tray: true,
             autostart: false,
             auto_update: true,
             theme: "dark".into(),
+            compact: false,
             accent: "leaf".into(),
             effects: "full".into(),
             language: "en".into(),
@@ -902,6 +1088,10 @@ pub fn migrate(v: &mut serde_json::Value) {
     let version = s.get("version").and_then(Value::as_u64).unwrap_or(1);
     if version < 3 && s.get("accent") == Some(&json!("current")) {
         s.remove("accent");
+    }
+    // Who has chosen a number of connections keeps exactly that.
+    if version < 4 && s.get("connections").and_then(Value::as_u64).is_some_and(|n| n != 8) {
+        s.insert("autoConnections".into(), json!(false));
     }
     s.insert("version".into(), json!(VERSION));
     if version >= 2 {
@@ -1012,6 +1202,19 @@ impl Settings {
             0
         }
     }
+
+    /// The settings as they apply while the focus mode is on. What the user
+    /// has chosen is never touched, so there is nothing to restore.
+    pub fn focused(&self) -> Self {
+        let mut s = self.clone();
+        let f = &self.focus;
+        let limit = [self.effective_limit(), f.speed_limit].into_iter().filter(|&l| l > 0).min();
+        (s.limit_enabled, s.speed_limit) = (limit.is_some(), limit.unwrap_or(self.speed_limit));
+        s.max_active = self.max_active.min(f.max_active.max(1));
+        s.connections = self.connections.min(f.connections.max(1));
+        s.max_connections = self.max_connections.min(f.connections.max(1));
+        s
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1059,6 +1262,8 @@ pub enum Event {
         id: Id,
         ok: bool,
     },
+    /// The focus mode has started or ended.
+    Focus(bool),
     QueueDone {
         queue: String,
         action: FinishAction,

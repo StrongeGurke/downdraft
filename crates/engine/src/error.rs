@@ -34,14 +34,47 @@ pub enum Error {
     /// An optional component has to be installed first.
     #[error("component not installed: {0}")]
     Missing(&'static str),
-    #[error("the virus scanner found a threat")]
-    Threat,
+    #[error("the virus scanner found a threat, {0}")]
+    Threat(Remains),
     #[error("{0}")]
     Provider(String),
     #[error("the terms for torrents and Usenet have not been accepted")]
     Consent,
     #[error("only encrypted connections are allowed")]
     Insecure,
+    #[error("the service does not have it in its cache, so nothing was started")]
+    Uncached,
+    #[error("the service cannot say whether it has it in its cache, so nothing was started")]
+    CacheUnknown,
+    #[error("the archive was not unpacked: {0}")]
+    Archive(&'static str),
+}
+
+/// What is left of something a virus scanner has objected to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Remains {
+    /// The download was deleted here.
+    Deleted,
+    /// It was gone already, the scanner had taken it.
+    Removed,
+    /// The download could not be deleted.
+    Left,
+    /// The unpacked files were deleted, their archive is still there.
+    Archive,
+    /// The unpacked files could not be deleted.
+    Unpacked,
+}
+
+impl std::fmt::Display for Remains {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Remains::Deleted => "the download was deleted",
+            Remains::Removed => "it has removed the file",
+            Remains::Left => "the partial data could not be deleted",
+            Remains::Archive => "the unpacked files were deleted and the archive is still there",
+            Remains::Unpacked => "the unpacked files could not be deleted",
+        })
+    }
 }
 
 impl Error {
@@ -64,10 +97,17 @@ impl Error {
             Error::Invalid(_) => "invalid",
             Error::Unprotected => "unprotected",
             Error::Missing(_) => "missing",
-            Error::Threat => "threat",
+            Error::Threat(Remains::Deleted) => "threatDeleted",
+            Error::Threat(Remains::Removed) => "threatRemoved",
+            Error::Threat(Remains::Left) => "threatLeft",
+            Error::Threat(Remains::Archive) => "threatUnpacked",
+            Error::Threat(Remains::Unpacked) => "threatUnpackedLeft",
             Error::Provider(_) => "provider",
             Error::Consent => "consent",
             Error::Insecure => "insecure",
+            Error::Uncached => "uncached",
+            Error::CacheUnknown => "cacheUnknown",
+            Error::Archive(_) => "archive",
         }
     }
 

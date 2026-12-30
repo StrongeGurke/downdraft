@@ -2,14 +2,16 @@
 // goes to the Downdraft app on this computer, which the browser itself starts
 // as a helper program ("native messaging").
 
+// Chrome loads one file for a service worker, Firefox takes the list from the
+// manifest.
+if (typeof importScripts === "function") importScripts("rules.js");
+
 const HOST = "io.github.strongegurke.downdraft";
-const DEFAULTS = { intercept: true, minSize: 512, skip: "", sites: [] };
 const FILES =
   /\.(mp4|mkv|webm|avi|mov|wmv|m4v|mp3|flac|wav|aac|ogg|m4a|opus|pdf|docx?|xlsx?|pptx?|epub|zip|rar|7z|tar|gz|bz2|xz|zst|tgz|iso|img|exe|msi|msix|apk|dmg|deb|rpm|appimage|m3u8|torrent|nzb)$/i;
-const MAX_MEDIA = 30;
+const MAX_MEDIA = 50;
 
-const settings = () => chrome.storage.local.get(DEFAULTS);
-const words = (text) => text.toLowerCase().split(/[\s,.]+/).filter(Boolean);
+const settings = () => chrome.storage.local.get(Rules.DEFAULTS);
 
 /** One question to the app. Never waits forever and never fails. */
 async function tell(message, patience = 25_000) {
@@ -26,13 +28,15 @@ async function status() {
 }
 
 /** Adds what the server needs to accept the request a second time. */
-async function describe(url, { referer, fileName, storeId } = {}) {
+async function describe(url, { referer, fileName, storeId, incognito } = {}) {
   const cookies = !/^https?:/.test(url) ? [] : await chrome.cookies.getAll({ url, ...(storeId && { storeId }) }).catch(() => []);
   return {
     url,
     referer: /^https?:/.test(referer ?? "") ? referer : null,
     userAgent: navigator.userAgent,
     fileName: fileName || null,
+    // Nothing from a private window stays in the list or the history.
+    incognito: !!incognito,
     cookie: cookies.map((c) => `${c.name}=${c.value}`).join("; "),
   };
 }
@@ -78,14 +82,9 @@ chrome.downloads.onCreated.addListener(async (item) => {
   for (let i = 0; i < 15 && !sizes.has(url) && !posted.has(url); i++) await new Promise((r) => setTimeout(r, 20));
   if (posted.has(url) || posted.has(item.url)) return;
 
-  const { intercept, minSize, skip, sites } = await settings();
   const size = Math.max(item.fileSize ?? -1, item.totalBytes ?? -1, sizes.get(url) ?? -1);
-  if (!intercept || (size >= 0 && size < minSize * 1024)) return;
   const fileName = item.filename?.split(/[\\/]/).pop();
-  const endings = [new URL(url).pathname, fileName ?? ""].map((n) => n.split(".").pop().toLowerCase());
-  if (endings.some((e) => words(skip).includes(e))) return;
-  const from = [item.referrer, url].filter((u) => URL.canParse(u ?? "")).map((u) => new URL(u).hostname);
-  if (from.some((h) => sites.includes(h))) return;
+  if (!Rules.catches({ url, referrer: item.referrer, fileName, size }, await settings())) return;
 
   // The browser carries on until the app has confirmed. Pausing it would be
   // tidier, but Firefox loses downloads that are paused right at the start.
@@ -101,8 +100,11 @@ chrome.downloads.onCreated.addListener(async (item) => {
 function createMenus() {
   chrome.contextMenus.removeAll(() => {
     const add = (id, contexts) => chrome.contextMenus.create({ id, contexts, title: chrome.i18n.getMessage(id) }, () => void chrome.runtime.lastError);
-    add("menuLink", ["link", "image", "video", "audio"]);
+    add("menuLink", ["link"]);
+    add("menuMedia", ["image", "video", "audio"]);
+    add("menuSelection", ["selection"]);
     add("menuPage", ["page"]);
+    add("menuOpen", ["action"]);
   });
 }
 // Both, because a browser may forget menus when it restarts.
@@ -114,17 +116,30 @@ chrome.runtime.onInstalled.addListener(({ reason }) => {
   chrome.storage.local.remove(["port", "token"]);
 });
 
+/** Links in the page, or only those in what is selected. Runs in the page. */
+function collectLinks(selectedOnly) {
+  if (!selectedOnly) return [...document.links].map((a) => a.href);
+  const selection = getSelection();
+  const marked = [...document.links].filter((a) => selection.containsNode(a, true)).map((a) => a.href);
+  return marked.concat(selection.toString().match(/(https?:\/\/|magnet:\?)[^\s"'<>]+/g) ?? []);
+}
+
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
-  let urls = [info.linkUrl || info.srcUrl];
-  if (info.menuItemId === "menuPage") {
+  if (info.menuItemId === "menuOpen") return void (await tell({ type: "show" }));
+  let urls = [info.menuItemId === "menuMedia" ? info.srcUrl : info.linkUrl];
+  if (info.menuItemId === "menuPage" || info.menuItemId === "menuSelection") {
+    const selected = info.menuItemId === "menuSelection";
     const [{ result }] = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
-      func: () => [...document.links].map((a) => a.href),
+      func: collectLinks,
+      args: [selected],
     });
-    urls = [...new Set(result)].filter((u) => URL.canParse(u) && FILES.test(new URL(u).pathname));
+    // What was marked is taken as it is, a whole page only for its files.
+    urls = [...new Set(result)].filter((u) => selected || (URL.canParse(u) && FILES.test(new URL(u).pathname)));
   }
   urls = urls.filter((u) => /^(https?|magnet):/.test(u ?? "")).slice(0, 1000);
-  const ok = urls.length > 0 && (await send(urls, { referer: info.pageUrl, storeId: tab?.cookieStoreId }));
+  const context = { referer: info.pageUrl, storeId: tab?.cookieStoreId, incognito: tab?.incognito };
+  const ok = urls.length > 0 && (await send(urls, context));
   flash(tab?.id, ok ? "✓" : "!");
 });
 
@@ -155,18 +170,21 @@ chrome.webRequest.onHeadersReceived.addListener(
     const header = (name) => responseHeaders.find((h) => h.name.toLowerCase() === name)?.value ?? "";
     const mime = header("content-type").split(";")[0].trim().toLowerCase();
     const path = new URL(url).pathname;
-    const playlist = /mpegurl/.test(mime) || /\.m3u8$/i.test(path);
-    const file = /^(video|audio)\//.test(mime) && !/mp2t|iso\.segment/.test(mime) && !/\.(ts|m4s)$/i.test(path);
-    if (!playlist && !file) return;
+    const kind = Rules.kind(url, mime);
+    if (!kind) return;
     const size = Number(header("content-range").split("/")[1] || header("content-length")) || 0;
     // Tiny files are interface sounds or stream fragments.
-    if (file && size && size < 200_000) return;
+    if (kind !== "stream" && size && size < 200_000) return;
     // One after another, otherwise parallel responses overwrite each other.
     queue = queue.then(async () => {
+      const tab = await chrome.tabs.get(tabId).catch(() => null);
+      // Private tabs are not looked at, and some sites are turned off.
+      if (!tab || tab.incognito || !Rules.looksForMedia(tab.url, await settings())) return;
       const list = await mediaOf(tabId);
-      if (list.length >= MAX_MEDIA || list.some((m) => m.url === url)) return;
-      const name = decodeURIComponent(path.split("/").pop() || "media").slice(0, 120);
-      await chrome.storage.session.set({ [key(tabId)]: [...list, { url, name, size, playlist }] });
+      const same = Rules.mediaKey(url);
+      if (list.length >= MAX_MEDIA || list.some((m) => Rules.mediaKey(m.url) === same)) return;
+      const name = Rules.mediaName(url, tab.title, kind);
+      await chrome.storage.session.set({ [key(tabId)]: [...list, { url, name, size, kind }] });
       await showCount(tabId);
     }).catch(() => {});
   },
@@ -178,11 +196,18 @@ chrome.action.setBadgeBackgroundColor({ color: "#2f8f83" });
 
 // ---- popup and options -----------------------------------------------------
 
+/** Sends the chosen media of a page, each under its shown name. */
+async function sendMedia({ media, referer, storeId }) {
+  const downloads = await Promise.all(media.map((m) => describe(m.url, { referer, storeId, fileName: m.fileName })));
+  const answer = await tell({ type: "add", downloads });
+  return !!answer?.ok && answer.taken !== false;
+}
+
 chrome.runtime.onMessage.addListener((message, _sender, reply) => {
   const actions = {
     status,
     media: () => mediaOf(message.tabId),
-    send: () => send([message.url], { referer: message.referer }),
+    send: () => sendMedia(message),
   };
   actions[message.type]?.().then(reply);
   return true;

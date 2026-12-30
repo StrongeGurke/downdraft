@@ -371,6 +371,171 @@ async fn threats_are_not_kept() {
     assert_eq!(good.status, Status::Completed);
     assert_eq!(good.scan, Some(ScanState::Clean), "is Defender running?");
     assert_eq!(bad.status, Status::Failed);
-    assert_eq!(bad.error.as_ref().unwrap().code, "threat");
-    assert!(!bad.path().exists());
+    let code = bad.error.as_ref().unwrap().code.as_str();
+    assert!(matches!(code, "threatDeleted" | "threatRemoved"), "{code}");
+    assert!(!bad.path().exists() && !bad.part_path().exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn grows_the_connections_while_it_pays_off() {
+    let (s, _d, e) = setup().await;
+    let data = sample(40 * MB);
+    let mut page = Page::new(data.clone());
+    // Every connection is slow on its own, so more of them help.
+    page.delay = Duration::from_millis(80);
+    let id = e.add(vec![url(&s.put("/x.bin", page))], true).unwrap()[0];
+    let item = wait(&e, id, "end", |i| matches!(i.status, Status::Completed | Status::Failed)).await;
+    assert_file(&item, &data);
+    let peak = s.peak.load(SeqCst);
+    assert!(peak > 8 && peak <= 16, "peak {peak}");
+    assert_eq!(e.host_profiles().len(), 1);
+    e.clear_host_profiles();
+    assert!(e.host_profiles().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn keeps_a_history_that_outlives_the_list() {
+    let (s, _d, e) = setup().await;
+    let link = s.put("/a.bin?access_token=topsecret", Page::new(sample(MB)));
+    let new = NewDownload { url: link, tags: vec!["Linux".into(), "linux".into(), "  ".into()], ..Default::default() };
+    let id = e.add(vec![new.clone()], true).unwrap()[0];
+    assert_eq!(finished(&e, id).await.tags, ["Linux"]);
+    let records = e.history();
+    assert_eq!((records.len(), records[0].ok, records[0].size), (1, true, MB as u64));
+    assert!(!records[0].url.contains("topsecret"), "{}", records[0].url);
+    let file = e.item(id).unwrap().path();
+    e.remove(&[id], false).await.unwrap();
+    assert!(e.items().is_empty() && e.history().len() == 1 && file.exists());
+    let seen = e.probe(&new).await.unwrap().duplicate.unwrap();
+    assert_eq!((seen.reason, seen.certain()), (Reason::History, false));
+    assert_eq!(e.summary(0).bytes, MB as u64);
+    e.clear_history();
+    assert!(e.history().is_empty() && file.exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn focus_holds_back_and_lets_go_again() {
+    let (s, _d, e) = setup().await;
+    let mut settings = e.settings();
+    settings.focus.speed_limit = 0;
+    e.set_settings(settings).unwrap();
+    e.set_focus(true);
+    let mut page = Page::new(sample(8 * MB));
+    page.delay = Duration::from_millis(30);
+    let link = s.put("/x.bin", page);
+    let low = NewDownload { priority: Priority::Low, ..url(&link) };
+    let ids = e.add(vec![low, url(&link), url(&link)], true).unwrap();
+    wait(&e, ids[1], "start", |i| i.status == Status::Active).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let status: Vec<Status> = e.items().iter().map(|i| i.status).collect();
+    assert_eq!(status, [Status::Queued, Status::Active, Status::Queued]);
+    assert!(s.peak.load(SeqCst) <= 2, "peak {}", s.peak.load(SeqCst));
+    e.set_focus(false);
+    for id in ids {
+        assert_eq!(finished(&e, id).await.status, Status::Completed);
+    }
+    // What the user has chosen was never changed.
+    assert_eq!((e.settings().max_active, e.settings().limit_enabled), (4, false));
+}
+
+/// Publishes a live playlist with the segments `0..count`.
+fn live_playlist(s: &Server, count: usize, ended: bool) -> String {
+    let mut text = String::from("#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:0\n");
+    for i in 0..count {
+        s.put(&format!("/live/{i}.ts"), Page::new(vec![i as u8; 1000]));
+        text += &format!("#EXTINF:1,\n{i}.ts\n");
+    }
+    if ended {
+        text += "#EXT-X-ENDLIST\n";
+    }
+    s.put("/live/index.m3u8", Page::new(text.into_bytes()))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn records_a_live_stream_only_when_asked() {
+    let (s, _d, e) = setup().await;
+    let link = live_playlist(&s, 2, false);
+    let id = e.add(vec![url(&link)], true).unwrap()[0];
+    assert_eq!(finished(&e, id).await.error.unwrap().code, "unsupported");
+    assert!(e.probe(&url(&link)).await.unwrap().live);
+
+    let new = NewDownload { record: true, ..url(&link) };
+    let id = e.add(vec![new.clone()], true).unwrap()[0];
+    wait(&e, id, "the first pieces", |i| i.downloaded == 2000).await;
+    live_playlist(&s, 4, false);
+    wait(&e, id, "the new pieces", |i| i.downloaded == 4000).await;
+    live_playlist(&s, 5, true);
+    let want: Vec<u8> = (0..5u8).flat_map(|i| vec![i; 1000]).collect();
+    assert_file(&finished(&e, id).await, &want);
+
+    // Finishing by hand keeps what has been recorded.
+    live_playlist(&s, 3, false);
+    let id = e.add(vec![new], true).unwrap()[0];
+    wait(&e, id, "the first pieces", |i| i.downloaded == 3000).await;
+    e.finish_recording(&[id]);
+    assert_file(&finished(&e, id).await, &want[..3000]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_download_follows_its_new_queue() {
+    let (s, _d, e) = setup().await;
+    let data = sample(4 * MB);
+    let link = url(&s.put("/slow.bin", Page::new(data.clone())));
+    let slow = Queue { id: "slow".into(), name: "Slow".into(), speed_limit: 100 << 10, ..e.queues()[0].clone() };
+    e.save_queue(slow);
+    for remove in [false, true] {
+        let new = NewDownload { queue: Some("slow".into()), ..link.clone() };
+        let id = e.add(vec![new], true).unwrap()[0];
+        let start = Instant::now();
+        while e.item(id).unwrap().status != Status::Active {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // At the old limit this would take about forty seconds.
+        match remove {
+            false => e.move_to_queue(&[id], "main").unwrap(),
+            true => e.remove_queue("slow").unwrap(),
+        }
+        assert_file(&finished(&e, id).await, &data);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_boost_lifts_limit_and_focus_for_a_while() {
+    let (s, _d, e) = setup().await;
+    let data = sample(2 * MB);
+    let link = url(&s.put("/b.bin", Page::new(data.clone())));
+    let mut x = e.settings();
+    (x.limit_enabled, x.speed_limit, x.focus.active) = (true, 20 << 10, true);
+    x.focus.hold_low = true;
+    e.set_settings(x).unwrap();
+    let id = e.add(vec![NewDownload { priority: Priority::Low, ..link }], true).unwrap()[0];
+    assert_eq!(e.item(id).unwrap().status, Status::Queued);
+    assert!(e.focused() && e.boost_left() == 0);
+    // At the limit this would take more than a minute.
+    e.boost(30);
+    assert!(!e.focused() && e.boost_left() > 1700);
+    assert_file(&finished(&e, id).await, &data);
+    e.boost(0);
+    assert!(e.focused() && e.boost_left() == 0);
+}
+
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_move_to_another_installation_only_with_their_password() {
+    let (_s, _d, old) = setup().await;
+    let mut x = old.settings();
+    x.accounts.push(Account { id: "a".into(), provider: "torbox".into(), ..Account::default() });
+    old.set_settings(x).unwrap();
+    old.set_secret("account:a", "key-of-mine").unwrap();
+    let file = old.export_backup("a password of mine").unwrap();
+    assert!(!file.contains("key-of-mine"));
+
+    let (_s2, _d2, new) = setup().await;
+    assert!(new.import_backup(&file, "a password of yours").is_err());
+    assert!(new.settings().accounts.is_empty() && new.secrets().is_empty());
+    new.import_backup(&file, "").unwrap();
+    assert!(new.secrets().is_empty());
+    new.import_backup(&file, "a password of mine").unwrap();
+    assert_eq!(new.secrets(), ["account:a"]);
 }

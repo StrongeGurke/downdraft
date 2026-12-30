@@ -34,6 +34,30 @@ async fn run(app: &AppHandle, ask: Ask) -> Result<Value> {
         Ask::Load => json(load(app)),
         // Handled where the window is.
         Ask::Ready | Ask::Focus { .. } | Ask::Closing { .. } => json(()),
+        Ask::SetFocus { on } => json(e.set_focus(on)),
+        Ask::SetTags { ids, tags } => json(e.set_tags(&ids, &tags)),
+        Ask::SetPriority { ids, priority } => json(e.set_priority(&ids, priority)),
+        Ask::FinishRecording { ids } => json(e.finish_recording(&ids)),
+        Ask::Unpack { ids } => json(e.unpack(&ids)?),
+        Ask::History => json(e.history()),
+        Ask::Summary { since } => json(e.summary(since)),
+        Ask::ExportHistory { csv } => json(e.export_history(csv)),
+        Ask::ForgetHistory { numbers } => json(e.forget_history(&numbers)),
+        Ask::ClearHistory => json(e.clear_history()),
+        Ask::HostProfiles => json(e.host_profiles()),
+        Ask::ClearHosts => json(e.clear_host_profiles()),
+        Ask::Availability { url, source } => json(e.availability(&url, source.as_deref()).await?),
+        Ask::Diagnose { route } => json(e.diagnose(route).await),
+        Ask::ExportBackup { password } => json(e.export_backup(&password)?),
+        Ask::UpdateVideoTool => json(e.update_video_tool().await?),
+        Ask::Boost { minutes } => json(e.boost(minutes)),
+        Ask::DiskSpace => json(e.disk_space()),
+        Ask::PreviewBackup { text } => json(e.preview_backup(&text)?),
+        Ask::ImportBackup { text, password } => {
+            e.import_backup(&text, &password)?;
+            // Autostart and the like follow the restored settings.
+            json(set_settings(app, e.settings())?)
+        }
         Ask::Probe { download } => json(e.probe(&download).await?),
         Ask::Expand { text } => json(extract_urls(&text).iter().flat_map(|u| expand(u)).take(5000).collect::<Vec<_>>()),
         Ask::Add { downloads, start } => json(e.add(downloads, start)?),
@@ -144,6 +168,8 @@ fn load(app: &AppHandle) -> Loaded {
         version: env!("CARGO_PKG_VERSION").into(),
         has_scanner: e.has_scanner(),
         tools: tools(e),
+        focused: e.focused(),
+        boost: e.boost_left(),
         update: updates::state(app),
     }
 }

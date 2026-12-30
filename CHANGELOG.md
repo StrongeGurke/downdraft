@@ -1,0 +1,43 @@
+# Changelog
+
+Release notes of each version are in [docs/releases](docs/releases).
+
+## 0.5.0
+
+### Added
+
+- Adaptive number of connections, what worked per website, limits per queue and website, priorities with fair shares.
+- Focus mode, by hand, in full screen or on battery, and profiles for speed, connections and routes.
+- History with search, statistics and export, tags, and reasons for possible duplicates.
+- Pages on troubleshooting and on how to set up code signing.
+- A compact list, and a visible keyboard focus on every control.
+- One overview of the jobs in all cloud accounts.
+- A half-hour boost, focus mode on metered connections, free space in the statistics.
+- A failed copy to a storage target is tried again.
+- Cached-only mode and a cache check across TorBox, Premiumize.me and Offcloud.
+- HLS with separate audio and subtitles, recording of live streams.
+- Checks before and while unpacking, optional removal of the archive, unpacking again on request.
+- Backup and restore, keys and passwords only encrypted with a password of your own, diagnosis of routes, a security overview.
+- Extension 0.4.0: rules per website, media list with selection, more context menus.
+- Player: keyboard shortcuts, speed, picture in picture, buffering, resume position.
+- Player: subtitle files beside a video or chosen by hand, subtitle size and background, choice of the sound track.
+- Videos: a filter for long lists, updating yt-dlp on request.
+
+### Security
+
+- Zip files with symbolic links are refused, and unpacked files are marked as downloaded.
+- FFmpeg only reads the files it is given and only as media, so no playlist can send it past the chosen route.
+- A cache check counts only if the service says it worked.
+
+### Fixed
+
+- Usenet: a backup server could drop out before it was needed, and the download then counted as finished with holes in it.
+- A download with a threat in it could stay behind as a `.ddpart` file although the app said it was not kept.
+- A failed virus scan is no longer taken for a threat, and contents of an archive that could not be scanned no longer count as
+  checked.
+- Messages after a threat say what was deleted, what your scanner removed and what is still there.
+
+### Changed
+
+- New installations no longer offer copied links unless you turn that on.
+- Private tabs are not searched for media by the extension.

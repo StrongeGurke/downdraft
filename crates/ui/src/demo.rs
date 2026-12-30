@@ -244,6 +244,18 @@ fn answer(ask: &Ask, settings: &Settings) -> Result<serde_json::Value, Failure> 
             ..Probe::default()
         })),
         Ask::Logo { .. } => ok(json!(null)),
+        Ask::History => ok(json!(records())),
+        Ask::DiskSpace => ok(json!([412_000 * MB, 953_000 * MB])),
+        Ask::Summary { .. } => ok(json!(downdraft_engine::Summary {
+            completed: 42,
+            failed: 3,
+            bytes: 61 << 30,
+            hosts: totals(&["downloads.example.org", "mirror.example.net", "files.example.com"]),
+            queues: totals(&["main"]),
+            categories: totals(&["video", "program", "archive"]),
+            days: (0..14).map(|d| (20_000 + d, ((d * 7 % 11 + 2) as u64) << 29)).collect(),
+        })),
+        Ask::HostProfiles => ok(json!([])),
         Ask::Interfaces => ok(json!([])),
         _ => ok(json!(null)),
     }
@@ -309,6 +321,7 @@ pub fn app(ctx: &egui::Context, view: &str, language: &str, theme: &str, asked: 
     (app.now.speed, app.now.disk, app.now.up, app.now.peak, app.now.left) = (89 * MB, 87 * MB, 1700 << 10, 112 * MB, Some(312.0));
     match view {
         "details" => (app.selection, app.details) = (vec![2], true),
+        "compact" => app.settings.compact = true,
         "island" => app.island.open = true,
         "notice" => app.notify(crate::text::tf("tFailed", &["annual-report-2026.pdf"]), Tone::Bad, app.remedy(8)),
         "empty" => {
@@ -318,9 +331,12 @@ pub fn app(ctx: &egui::Context, view: &str, language: &str, theme: &str, asked: 
             app.now = crate::app::Now::default();
         }
         "stats" => app.open(Dialog::Stats(Box::new(stats::State::new(1)))),
+        "history" => app.open(Dialog::History(Box::default())),
+        "history-list" => app.open(Dialog::History(Box::new(crate::history::State::list()))),
         "stats-http" => app.open(Dialog::Stats(Box::new(stats::State::new(2)))),
         "add" => app.open_add(vec!["magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&dn=Example".into()]),
         "cloud" => app.view = View::Cloud("a1".into()),
+        "cloud-all" => app.view = View::Cloud(String::new()),
         "search" => {
             app.view = View::Search;
             app.search.query = "debian".into();
@@ -356,9 +372,10 @@ pub fn app(ctx: &egui::Context, view: &str, language: &str, theme: &str, asked: 
 }
 
 /// All views that can be shown.
-pub const VIEWS: [&str; 29] = [
+pub const VIEWS: [&str; 34] = [
     "main",
     "details",
+    "compact",
     "island",
     "notice",
     "empty",
@@ -366,6 +383,7 @@ pub const VIEWS: [&str; 29] = [
     "stats-http",
     "add",
     "cloud",
+    "cloud-all",
     "search",
     "search-empty",
     "consent",
@@ -386,4 +404,39 @@ pub const VIEWS: [&str; 29] = [
     "set-storage",
     "set-browser",
     "set-about",
+    "set-focusPage",
+    "history",
+    "history-list",
 ];
+
+fn totals(names: &[&str]) -> Vec<downdraft_engine::Total> {
+    names
+        .iter()
+        .enumerate()
+        .map(|(n, name)| downdraft_engine::Total {
+            name: (*name).into(),
+            count: 20 - n as u64 * 6,
+            bytes: (30 - n as u64 * 9) << 30,
+        })
+        .collect()
+}
+
+fn records() -> Vec<downdraft_engine::Record> {
+    ["Field recordings.flac", "setup-tools.exe", "Lecture 04.mp4", "dataset.zip"]
+        .iter()
+        .enumerate()
+        .map(|(n, name)| downdraft_engine::Record {
+            number: n as u64 + 1,
+            at: 1_790_000_000_000 - n as i64 * 3_600_000,
+            name: (*name).into(),
+            url: format!("https://files.example.org/{name}"),
+            host: "files.example.org".into(),
+            category: "other".into(),
+            queue: "main".into(),
+            size: (n as u64 + 1) << 27,
+            ok: n != 1,
+            error: if n == 1 { "network".into() } else { String::new() },
+            ..downdraft_engine::Record::default()
+        })
+        .collect()
+}

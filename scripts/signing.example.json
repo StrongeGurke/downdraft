@@ -1,0 +1,1 @@
+{ "bundle": { "windows": { "signCommand": "signtool sign /sha1 YOUR_CERTIFICATE_THUMBPRINT /fd sha256 /tr http://timestamp.example /td sha256 %1" } } }

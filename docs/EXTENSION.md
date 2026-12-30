@@ -5,6 +5,18 @@ talks to Downdraft directly, so there is no code to copy and no port to open. If
 
 Install Downdraft and start it once before you add the extension.
 
+## What it can do
+
+- **Popup**: decide per website whether downloads are never, always or normally taken, turn off the search for media, and send
+  the chosen media of the page. A *stream* is a playlist that Downdraft puts together, a *video* or *audio file* is loaded as it is.
+- **Right click**: a link, an image, video or audio, all marked links, all file links of the page. On the toolbar button you can
+  open Downdraft.
+- Private windows are not watched for media, and what you send from them is kept neither in the list nor in the history.
+
+Permissions: `nativeMessaging` to talk to the app, `downloads` to take over downloads, `cookies` so that downloads behind a login
+work (only the cookies of the address that is downloaded), `webRequest` to notice media, `scripting` and `activeTab` to read the
+links when you ask for it, `contextMenus` and `storage`. Access to all websites is needed because a download can start anywhere.
+
 ## Firefox
 
 Open [downdraft-firefox.xpi](https://github.com/StrongeGurke/downdraft/releases/latest/download/downdraft-firefox.xpi) in Firefox

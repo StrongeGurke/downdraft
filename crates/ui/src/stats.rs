@@ -272,6 +272,8 @@ fn peers(app: &App, art: &mut crate::art::Fetched, ui: &mut Ui, i: &Item, s: &mu
     for (n, name) in names.iter().enumerate() {
         let c = cell(h, n);
         let r = ui.interact(c, ui.unique_id().with(("peer-head", n)), Sense::click());
+        r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, s.order == n, *name));
+        widgets::focus(ui, th, &r, 4.0);
         let ink = if s.order == n || r.hovered() { th.text } else { th.dim };
         widgets::paint_line(ui, c, if n < 2 { Align::Min } else { Align::Max }, name, bold(13.0), ink);
         if r.clicked() {

@@ -1,4 +1,4 @@
-# Installs Downdraft like a user would, tries it out in Firefox and removes it.
+# Installs Downdraft like a user would, tries it out in Firefox and Chrome and removes it.
 # Changes the current user's installation, so it is meant for build servers.
 param([Parameter(Mandatory)][string]$Setup)
 $ErrorActionPreference = 'Stop'
@@ -42,6 +42,10 @@ Stop-App
 
 node scripts/test-firefox.mjs 'C:\Program Files\Mozilla Firefox\firefox.exe' $exe dist-extension/firefox $env:RUNNER_TEMP
 Test-That ($LASTEXITCODE -eq 0) 'it works together with Firefox'
+Stop-App
+
+node scripts/test-chromium.mjs 'C:\Program Files\Google\Chrome\Application\chrome.exe' $exe dist-extension/chrome $env:RUNNER_TEMP
+Test-That ($LASTEXITCODE -eq 0) 'it works together with Chrome'
 Stop-App
 
 # Installing over a running version is what an update does.

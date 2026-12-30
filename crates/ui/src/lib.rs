@@ -8,6 +8,7 @@ mod art;
 mod cloud;
 pub mod demo;
 mod dialogs;
+mod history;
 mod icons;
 mod island;
 mod list;

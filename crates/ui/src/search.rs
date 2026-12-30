@@ -166,6 +166,10 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     {
         let c = cell(h, n);
         let r = ui.interact(c, ui.unique_id().with(("head", n)), if order < 9 { Sense::click() } else { Sense::hover() });
+        if order < 9 {
+            r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, s.order == order, name));
+            widgets::focus(ui, &th, &r, 4.0);
+        }
         let ink = if s.order == order || order < 9 && r.hovered() { th.text } else { th.dim };
         widgets::paint_line(ui, c, if n < 2 { Align::Min } else { Align::Max }, name, bold(13.0), ink);
         if r.clicked() {
@@ -184,6 +188,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             let (indexer, x) = &list[n];
             let (full, r) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &x.title));
+            widgets::focus(ui, &th, &r, 8.0);
             if r.hovered() {
                 ui.painter().rect_filled(full.shrink2(vec2(10.0, 0.0)), 8.0, th.hover);
             }

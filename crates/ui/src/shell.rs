@@ -16,6 +16,7 @@ use eframe::egui::{
 
 pub const TITLE: f32 = 52.0;
 const SIDE: f32 = 224.0;
+const BOOST_MINUTES: u32 = 30;
 
 pub fn show(app: &mut App, ui: &mut Ui) {
     let th = app.th;
@@ -120,7 +121,7 @@ fn title_bar(app: &mut App, ui: &mut Ui, rect: Rect) {
 fn sidebar(app: &mut App, ui: &mut Ui) {
     let th = app.th;
     let height = ui.available_height();
-    let mut below = 44.0;
+    let mut below = 112.0;
     if app.update.version.is_some() && (app.update.ready || app.update.portable) {
         below += 62.0;
     }
@@ -147,6 +148,10 @@ fn sidebar(app: &mut App, ui: &mut Ui) {
             app.settings.accounts.iter().map(|a| a.id.clone()).filter(|a| app.provider(a).is_some_and(|p| p.library)).collect();
         if !clouds.is_empty() {
             head(app, ui, t("clouds"), None);
+            // One place for what is running anywhere.
+            if clouds.len() > 1 {
+                nav(app, ui, View::Cloud(String::new()), "cloud", t("allAccounts"));
+            }
             for a in clouds {
                 let name = app.account_name(&a);
                 nav(app, ui, View::Cloud(a), "cloud", &name);
@@ -168,6 +173,8 @@ fn sidebar(app: &mut App, ui: &mut Ui) {
     let mut ui = child(ui, Rect::from_min_max(pos2(ui.max_rect().left(), bottom - below), ui.max_rect().max));
     if let Some(v) = app.update.version.clone().filter(|_| app.update.ready || app.update.portable) {
         let (r, b) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::click());
+        b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tf("updateReady", &[&v])));
+        widgets::focus(&ui, &th, &b, 10.0);
         let r = r.shrink2(vec2(10.0, 0.0));
         ui.painter().rect_filled(r, 10.0, th.accent);
         art::put(&ui, "rotate-cw", pos2(r.left() + 20.0, r.center().y), 18.0, th.on_accent);
@@ -190,6 +197,33 @@ fn sidebar(app: &mut App, ui: &mut Ui) {
         }
         ui.add_space(8.0);
     }
+    let left = app.boost.and_then(|end| end.checked_duration_since(std::time::Instant::now())).map(|d| d.as_secs());
+    // Only worth offering while something holds the speed back.
+    if left.is_some() || app.focused || app.settings.limit_enabled {
+        let (name, ink) = match left {
+            Some(_) => (t("boostOn"), th.accent),
+            None => (t("boost"), th.dim),
+        };
+        let count = left.map_or(String::new(), |s| format!("{} min", s.div_ceil(60)));
+        if entry(app, &mut ui, "gauge", ink, name, &count, left.is_some()).on_hover_text(t("boostHint")).clicked() {
+            let minutes = if left.is_some() { 0 } else { BOOST_MINUTES };
+            app.boost =
+                (minutes > 0).then(|| std::time::Instant::now() + std::time::Duration::from_secs(u64::from(minutes) * 60));
+            app.run(Ask::Boost { minutes });
+        }
+        if left.is_some() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(20));
+        }
+    }
+    let (name, ink) = if app.focused { (t("focusOn"), th.accent) } else { (t("focusMode"), th.dim) };
+    if entry(app, &mut ui, "timer", ink, name, "", app.focused).on_hover_text(t("focusHint")).clicked() {
+        let on = !app.focused;
+        app.run(Ask::SetFocus { on });
+    }
+    let open = matches!(app.dialog, Some(Dialog::History(_)));
+    if entry(app, &mut ui, "chart-column", th.dim, t("historyPage"), "", open).clicked() {
+        app.open(Dialog::History(Box::default()));
+    }
     let open = matches!(app.dialog, Some(Dialog::Settings(_)));
     if entry(app, &mut ui, "settings", th.dim, t("settings"), "", open).clicked() {
         app.open(Dialog::Settings(settings::State::default()));
@@ -210,6 +244,9 @@ fn entry(app: &App, ui: &mut Ui, symbol: &str, tint: egui::Color32, text: &str, 
     let (r, b) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
     b.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, on, text));
     let r = r.shrink2(vec2(10.0, 0.0));
+    if b.has_focus() {
+        ui.painter().rect_stroke(r, 8.0, egui::Stroke::new(2.0, th.accent), egui::StrokeKind::Inside);
+    }
     if on || b.hovered() {
         ui.painter().rect_filled(r, 8.0, if on { th.soft } else { th.hover });
     }
@@ -265,6 +302,7 @@ fn header(app: &mut App, ui: &mut Ui) {
         View::Status(s) => t(s).to_owned(),
         View::Category(c) => app.type_name(c),
         View::Queue(q) => app.queue_name(q),
+        View::Cloud(a) if a.is_empty() => t("allAccounts").into(),
         View::Cloud(a) => app.account_name(a),
         View::Search => t("searchPage").into(),
     };

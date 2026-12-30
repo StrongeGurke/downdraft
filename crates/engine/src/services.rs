@@ -2,12 +2,12 @@
 //! components and checks of the network settings.
 
 use crate::{
-    archive, components,
+    archive, backup, components,
     engine::Engine,
     http,
     model::*,
     net,
-    providers::{self, AccountInfo, Api, Feed, Remote, RemoteFile, SignIn},
+    providers::{self, AccountInfo, Api, Availability, CacheState, Feed, Order, Remote, RemoteFile, SignIn},
     reputation::Checker,
     scan, search,
     storage::{self, Tools},
@@ -53,6 +53,31 @@ pub struct StreamInfo {
     pub original: bool,
     pub audios: Vec<String>,
     pub subtitles: Vec<String>,
+}
+
+/// How downloads on a route are connected right now.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RouteReport {
+    pub route: Route,
+    /// The route can be used.
+    pub ready: bool,
+    /// Adapter the traffic is bound to, only for VPN.
+    pub interface: String,
+    pub address: String,
+    /// Proxy without its sign-in.
+    pub proxy: String,
+    /// Whether the proxy of Windows applies, only for direct.
+    pub system_proxy: bool,
+    /// Who looks up names: `system`, `vpn`, `proxy` or `tor`.
+    pub dns: String,
+    pub dns_servers: Vec<String>,
+    /// The address the outside world sees.
+    pub exit: String,
+    pub tor: bool,
+    pub millis: u64,
+    /// Why it cannot be used.
+    pub error: Option<Failure>,
 }
 
 /// How the outside world sees a route.
@@ -135,6 +160,85 @@ impl Engine {
         let v: serde_json::Value = client.get("https://check.torproject.org/api/ip").send().await?.json().await?;
         let ip = v["IP"].as_str().unwrap_or("").chars().take(64).collect();
         Ok(RouteCheck { ip, tor: v["IsTor"] == true })
+    }
+
+    /// Describes a route and tries it out. Nothing falls back to another one:
+    /// a route that does not work is reported as such.
+    pub async fn diagnose(&self, route: Route) -> RouteReport {
+        let settings = self.settings();
+        let mut r = RouteReport { route, ..RouteReport::default() };
+        r.dns = match route {
+            Route::Direct => "system",
+            Route::Vpn => "vpn",
+            Route::Proxy => "proxy",
+            Route::Tor => "tor",
+        }
+        .into();
+        match route {
+            Route::Direct => r.system_proxy = settings.use_system_proxy,
+            Route::Vpn => {
+                if let Ok(via) = self.net.vpn() {
+                    r.address = via.address.map(|a| a.to_string()).unwrap_or_default();
+                    r.dns_servers = via.dns.iter().map(ToString::to_string).collect();
+                    r.interface = via.name;
+                }
+            }
+            Route::Proxy => {
+                if let Ok(mut url) = url::Url::parse(settings.proxy_url.trim()) {
+                    let _ = url.set_username("");
+                    let _ = url.set_password(None);
+                    r.proxy = url.into();
+                }
+            }
+            Route::Tor => {}
+        }
+        let started = Instant::now();
+        match self.check_route(route).await {
+            Ok(check) => (r.ready, r.exit, r.tor) = (true, check.ip, check.tor),
+            Err(e) => r.error = Some(Failure { code: e.code().into(), message: e.to_string() }),
+        }
+        r.millis = started.elapsed().as_millis() as u64;
+        r
+    }
+
+    // ---- backup -----------------------------------------------------------
+
+    /// The configuration as a file. With a password it also carries the keys
+    /// and passwords, encrypted with it.
+    pub fn export_backup(&self, password: &str) -> Result<String> {
+        let settings = self.settings();
+        let secrets = if password.is_empty() {
+            None
+        } else {
+            let vault = self.lock().vault.clone();
+            Some(backup::seal(&vault, &settings, password)?)
+        };
+        Ok(backup::write(&settings, &self.queues(), secrets))
+    }
+
+    pub fn preview_backup(&self, text: &str) -> Result<backup::Preview> {
+        backup::preview(text, &self.settings())
+    }
+
+    /// Applies a backup. The configuration of before is kept as a file in the
+    /// data folder. Keys and passwords are only taken over with their password.
+    pub fn import_backup(&self, text: &str, password: &str) -> Result<()> {
+        let (settings, queues) = backup::read(text, &self.settings())?;
+        // A wrong password must not leave half of it applied.
+        let keys = if password.is_empty() { Default::default() } else { backup::open(text, password)? };
+        let folder = self.data.join("backups");
+        std::fs::create_dir_all(&folder)?;
+        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S-%3f");
+        std::fs::write(folder.join(format!("before-import-{stamp}.json")), self.export_backup("")?)?;
+        self.set_settings(settings)?;
+        for queue in queues {
+            self.save_queue(queue);
+        }
+        let settings = self.settings();
+        for (key, value) in keys.iter().filter(|(k, _)| backup::belongs(k, &settings)) {
+            self.set_secret(key, value)?;
+        }
+        Ok(())
     }
 
     pub async fn check_news(&self, server: &NewsServer, password: Option<&str>) -> Result<()> {
@@ -349,6 +453,70 @@ impl Engine {
         self.provider_api(account).await?.cached(&hash).await
     }
 
+    /// Asks every account that could take a download whether it has it, in the
+    /// user's order and without handing anything over.
+    pub async fn availability(&self, url: &str, source: Option<&str>) -> Result<Vec<Availability>> {
+        let (order, kind) = match source {
+            Some(s) => {
+                let bytes = STANDARD.decode(s).map_err(|_| Error::Invalid("this is not a valid torrent or NZB file"))?;
+                let kind = torrent::inspect(&bytes).ok_or(Error::Invalid("this is not a valid torrent or NZB file"))?;
+                let item = if kind == SourceKind::Torrent { Kind::Torrent } else { Kind::Usenet };
+                (Order::File(kind, String::new(), bytes), item)
+            }
+            None if url.starts_with("magnet:") => (Order::Magnet(url.into()), Kind::Torrent),
+            None => (Order::Link(http::parse_url(url)?.into()), Kind::Http),
+        };
+        // Which sources may go to a provider depends on the same consent.
+        if kind.is_p2p() && !self.settings().consented() {
+            return Err(Error::Consent);
+        }
+        let mut out = Vec::new();
+        for account in self.settings().accounts {
+            let provider = providers::provider(&account.provider)?;
+            if !provider.takes(kind, false, false) {
+                continue;
+            }
+            let ask = async { self.provider_api(&account.id).await?.availability(&order).await };
+            let state = if provider.cache { ask.await.unwrap_or_default() } else { CacheState::Unknown };
+            out.push(Availability { account: account.id.clone(), state });
+        }
+        Ok(out)
+    }
+
+    /// The first account in the user's order that has the order cached, or
+    /// simply the first one if that is not required.
+    pub(crate) async fn pick_account(
+        &self,
+        order: &Order,
+        kind: Kind,
+        keep: bool,
+        airlock: bool,
+        cached_only: bool,
+    ) -> Result<String> {
+        let accounts = self.settings().accounts;
+        let fitting: Vec<_> = accounts
+            .iter()
+            .filter_map(|a| Some((a, providers::provider(&a.provider).ok()?)))
+            .filter(|(_, p)| p.takes(kind, keep, airlock))
+            .collect();
+        let mut missing = false;
+        for (account, _) in fitting.iter().filter(|(_, p)| p.cache) {
+            // One service that does not answer must not stop the others.
+            let Ok(api) = self.provider_api(&account.id).await else { continue };
+            match api.availability(order).await {
+                Ok(CacheState::Cached) => return Ok(account.id.clone()),
+                Ok(CacheState::Missing) => missing = true,
+                _ => {}
+            }
+        }
+        match fitting.first() {
+            Some((account, _)) if !cached_only => Ok(account.id.clone()),
+            Some(_) if missing => Err(Error::Uncached),
+            Some(_) => Err(Error::CacheUnknown),
+            None => Err(Error::Invalid("no account can take this")),
+        }
+    }
+
     pub async fn feeds(&self, account: &str) -> Result<Vec<Feed>> {
         self.provider_api(account).await?.feeds().await
     }
@@ -385,6 +553,18 @@ impl Engine {
             audios: found.audios,
             subtitles: found.subtitles,
         })
+    }
+
+    /// Updates yt-dlp on request and returns the version it has then.
+    pub async fn update_video_tool(&self) -> Result<String> {
+        let settings = self.settings();
+        let _tor = (settings.route == Route::Tor).then(|| self.keep_tor());
+        crate::video::update(&self.components_dir(), &self.net, settings.route, &settings).await
+    }
+
+    /// Free and total bytes of the drive downloads go to.
+    pub fn disk_space(&self) -> Option<(u64, u64)> {
+        crate::power::disk_space(&self.settings().download_dir)
     }
 
     // ---- search -------------------------------------------------------------

@@ -9,7 +9,7 @@ mod tests;
 
 use crate::{
     job::Ctx,
-    model::{FileEntry, Item, SourceKind, Stage},
+    model::{FileEntry, Item, Kind, SourceKind, Stage},
     Error, Result,
 };
 use serde::{Deserialize, Serialize};
@@ -39,6 +39,22 @@ pub struct Provider {
     pub sign_in: bool,
     /// Names, tags, a queue, feeds and exports.
     pub manage: bool,
+    /// Can say whether it has something without being asked to load it.
+    pub cache: bool,
+}
+
+impl Provider {
+    /// Whether it can take over this kind of download.
+    pub fn takes(&self, kind: Kind, keep: bool, airlock: bool) -> bool {
+        let fits = match kind {
+            Kind::Torrent => self.torrents,
+            Kind::Usenet => self.usenet,
+            Kind::Remote => self.torrents || self.usenet || self.web,
+            _ if keep => self.web,
+            _ => self.links || self.web,
+        };
+        fits && (!airlock || self.airlock) && (!keep || self.library || self.web)
+    }
 }
 
 const NONE: Provider = Provider {
@@ -53,6 +69,7 @@ const NONE: Provider = Provider {
     airlock: false,
     sign_in: false,
     manage: false,
+    cache: false,
 };
 
 pub const PROVIDERS: [Provider; 9] = [
@@ -66,6 +83,7 @@ pub const PROVIDERS: [Provider; 9] = [
         airlock: true,
         sign_in: true,
         manage: true,
+        cache: true,
         ..NONE
     },
     Provider { id: "realdebrid", name: "Real-Debrid", key_url: "https://real-debrid.com/apitoken", ..NONE },
@@ -76,10 +94,19 @@ pub const PROVIDERS: [Provider; 9] = [
         key_url: "https://www.premiumize.me/account",
         usenet: true,
         web: true,
+        cache: true,
         ..NONE
     },
     Provider { id: "debridlink", name: "Debrid-Link", key_url: "https://debrid-link.com/webapp/apikey", ..NONE },
-    Provider { id: "offcloud", name: "Offcloud", key_url: "https://offcloud.com/#/account", web: true, library: false, ..NONE },
+    Provider {
+        id: "offcloud",
+        name: "Offcloud",
+        key_url: "https://offcloud.com/#/account",
+        web: true,
+        library: false,
+        cache: true,
+        ..NONE
+    },
     Provider { id: "deepbrid", name: "Deepbrid", key_url: "https://www.deepbrid.com/api-docs", ..NONE },
     Provider { id: "putio", name: "put.io", key_url: "https://app.put.io/oauth", links: false, web: true, ..NONE },
     Provider {
@@ -107,6 +134,28 @@ pub struct AccountInfo {
     pub downloaded: u64,
     pub airlocked: u64,
 }
+
+/// Whether a service has something in its cache.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CacheState {
+    Cached,
+    Missing,
+    /// It offers no way to ask, or not for this.
+    #[default]
+    Unknown,
+}
+
+/// The accounts that can be asked for a download, with what they answered.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Availability {
+    pub account: String,
+    pub state: CacheState,
+}
+
+/// Stands for the first account, in the user's order, that has it cached.
+pub const AUTO_ACCOUNT: &str = "auto";
 
 /// Something handed over to a service.
 pub enum Order {
@@ -286,10 +335,9 @@ fn failure(v: &Value) -> Option<String> {
 pub async fn run(ctx: &Ctx, item: &Item) -> Result<()> {
     ctx.live.set_stage(Stage::Cloud);
     let engine = ctx.engine()?;
-    let account = item.account.clone().ok_or(Error::Invalid("no account is selected"))?;
-    let api = engine.provider_api(&account).await?;
-    let id = match &item.remote_id {
-        Some(id) => id.clone(),
+    let mut account = item.account.clone().ok_or(Error::Invalid("no account is selected"))?;
+    let (api, id) = match &item.remote_id {
+        Some(id) => (engine.provider_api(&account).await?, id.clone()),
         None => {
             let source = [(SourceKind::Torrent, "torrent"), (SourceKind::Nzb, "nzb")]
                 .into_iter()
@@ -299,10 +347,35 @@ pub async fn run(ctx: &Ctx, item: &Item) -> Result<()> {
                 None if item.url.starts_with("magnet:") => Order::Magnet(item.url.clone()),
                 None => Order::Link(item.url.clone()),
             };
+            let settings = engine.settings();
+            let cached_only = item.cached_only.unwrap_or(settings.cached_only);
+            if account == AUTO_ACCOUNT {
+                // What is left at the provider or moved to permanent storage
+                // limits the choice.
+                let kind = match item.kind {
+                    Kind::Remote if item.url.starts_with("magnet:") => Kind::Torrent,
+                    Kind::Remote if item.url.starts_with("nzb:") => Kind::Usenet,
+                    Kind::Remote => Kind::Http,
+                    other => other,
+                };
+                account = ctx.cancellable(engine.pick_account(&order(), kind, item.keep, item.airlock, cached_only)).await??;
+                let chosen = account.clone();
+                engine.update_item(item.id, |i| i.account = Some(chosen));
+            }
+            let api = engine.provider_api(&account).await?;
+            // Without a certain "yes" nothing is handed over.
+            if cached_only {
+                match ctx.cancellable(api.availability(&order())).await?? {
+                    CacheState::Cached => {}
+                    CacheState::Missing => return Err(Error::Uncached),
+                    CacheState::Unknown => return Err(Error::CacheUnknown),
+                }
+            }
             // Not repeated on errors: the service may have taken the order.
-            let id = ctx.cancellable(api.submit(order(), &item.secrets.password, engine.settings().torrent.seed.mode)).await??;
+            let seed = settings.torrent.seed.mode;
+            let id = ctx.cancellable(api.submit(order(), &item.secrets.password, seed, cached_only)).await??;
             engine.update_item(item.id, |i| i.remote_id = Some(id.clone()));
-            id
+            (api, id)
         }
     };
 

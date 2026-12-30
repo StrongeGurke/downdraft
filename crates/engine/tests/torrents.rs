@@ -141,7 +141,7 @@ async fn downloads_only_the_selected_files() {
     assert!(std::fs::read(item.path().join("sub/three.bin")).unwrap() == c);
     assert!(!item.path().join("sub/two.bin").exists(), "an unwanted file was created");
     assert!(!item.part_path().exists() && std::fs::read_dir(d.path().join("sources")).unwrap().next().is_none());
-    assert_eq!(e.probe(&source(&s)).await.unwrap().duplicate, Some(id));
+    assert_eq!(e.probe(&source(&s)).await.unwrap().duplicate.and_then(|d| d.id), Some(id));
     s.session.stop().await;
 }
 
