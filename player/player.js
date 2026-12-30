@@ -3,6 +3,7 @@ const { invoke } = window.__TAURI__.core;
 const $ = (s) => document.querySelector(s);
 const video = $("video");
 const note = $("#note");
+const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 
 const now = await invoke("playing");
 const t = Object.fromEntries(now.texts);
@@ -68,7 +69,109 @@ async function play() {
   video.play().catch(() => {});
 }
 
+// ---- speed, volume and where one was -----------------------------------------
+
+// Stays in the profile of this window on this computer.
+const load = (key) => {
+  try {
+    return JSON.parse(localStorage.getItem(key));
+  } catch {
+    return null;
+  }
+};
+const store = (key, value) => {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Remembering is a convenience, nothing depends on it.
+  }
+};
+
+const speed = $("#speed select");
+$("#speed span").textContent = t.speed;
+speed.replaceChildren(...SPEEDS.map((v) => new Option(`${v.toLocaleString(now.language)}×`, v)));
+const setSpeed = (v) => {
+  video.defaultPlaybackRate = video.playbackRate = v;
+  speed.value = v;
+  store("speed", v);
+};
+speed.onchange = () => setSpeed(Number(speed.value));
+setSpeed(SPEEDS.includes(load("speed")) ? load("speed") : 1);
+
+const volume = load("volume");
+if (volume) Object.assign(video, { volume: volume.level, muted: volume.muted });
+video.onvolumechange = () => store("volume", { level: video.volume, muted: video.muted });
+
+/** Positions of the last 200 files, newest last. */
+const positions = () => load("positions") ?? [];
+function remember(at) {
+  if (!now.memory) return;
+  const others = positions().filter(([k]) => k !== now.memory);
+  // The start and the credits are not worth returning to.
+  const worth = at > 30 && (!Number.isFinite(video.duration) || at < video.duration - 60);
+  store("positions", worth ? [...others, [now.memory, at]].slice(-200) : others);
+}
+let saved = 0;
+video.ontimeupdate = () => {
+  if (Math.abs(video.currentTime - saved) < 5) return;
+  saved = video.currentTime;
+  remember(saved);
+};
+video.onpause = () => remember(video.currentTime);
+addEventListener("pagehide", () => remember(video.currentTime));
+video.onloadedmetadata = () => {
+  const before = positions().find(([k]) => k === now.memory)?.[1];
+  if (before && video.currentTime < 1 && before < video.duration) video.currentTime = before;
+  video.playbackRate = video.defaultPlaybackRate;
+};
+
+// ---- picture in picture and keys ---------------------------------------------
+
+const pip = async () => {
+  try {
+    await (document.pictureInPictureElement ? document.exitPictureInPicture() : video.requestPictureInPicture());
+  } catch {
+    // Not every file has a picture.
+  }
+};
+$("#pip").hidden = !document.pictureInPictureEnabled;
+$("#pip").textContent = t.pip;
+$("#pip").onclick = pip;
+
+const seek = (by) => (video.currentTime = Math.max(0, Math.min(video.currentTime + by, video.duration || Infinity)));
+const step = (by) => setSpeed(SPEEDS[Math.max(0, Math.min(SPEEDS.indexOf(Number(speed.value)) + by, SPEEDS.length - 1))]);
+const keys = {
+  " ": () => (video.paused ? video.play().catch(() => {}) : video.pause()),
+  ArrowLeft: () => seek(-5),
+  ArrowRight: () => seek(5),
+  j: () => seek(-10),
+  l: () => seek(10),
+  ArrowUp: () => (video.volume = Math.min(1, video.volume + 0.05)),
+  ArrowDown: () => (video.volume = Math.max(0, video.volume - 0.05)),
+  m: () => (video.muted = !video.muted),
+  f: () => (document.fullscreenElement ? document.exitFullscreen() : video.requestFullscreen()),
+  p: pip,
+  "<": () => step(-1),
+  ">": () => step(1),
+};
+keys.k = keys[" "];
+addEventListener(
+  "keydown",
+  (e) => {
+    // Lists and buttons keep their own keys.
+    if (e.ctrlKey || e.altKey || e.metaKey || e.target.closest?.("select, button")) return;
+    const action = keys[e.key];
+    if (!action) return;
+    e.preventDefault();
+    e.stopPropagation();
+    action();
+  },
+  true,
+);
+
 video.onloadeddata = () => say("");
+video.onwaiting = () => info && say(t.buffering);
+video.onplaying = video.oncanplay = () => say("");
 video.onerror = () => info && failed();
 $("#other").onclick = async () => {
   // Other players know every format, so they get the file as it is.

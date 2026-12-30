@@ -25,6 +25,8 @@ pub struct Playing {
     converts: bool,
     language: String,
     light: bool,
+    /// Under which key the position is remembered, empty to forget it.
+    memory: String,
     texts: Vec<(&'static str, &'static str)>,
 }
 
@@ -35,21 +37,26 @@ pub async fn download(app: &AppHandle, id: Id, file: Option<usize>) -> Result<()
     let url = engine.play(id, file).await?;
     let item = engine.item(id)?;
     let name = file.and_then(|n| item.files.get(n)).map(|f| f.path.rsplit(['/', '\\']).next().unwrap_or("").to_owned());
-    open(app, Playing { name: name.unwrap_or(item.file_name), url, ..Playing::default() })
+    // Ids can be used again, the time of adding cannot.
+    let private = item.incognito || !engine.settings().keep_history;
+    let memory = if private { String::new() } else { format!("{}-{}", item.added_at, file.map_or(0, |n| n + 1)) };
+    open(app, Playing { name: name.unwrap_or(item.file_name), url, memory, ..Playing::default() })
 }
 
 pub fn cloud(app: &AppHandle, account: String, reference: String, name: String) -> Result<()> {
     let settings = app.state::<App>().engine.settings();
     let provider = settings.accounts.iter().find(|a| a.id == account).map(|a| a.provider.clone());
     let converts = PROVIDERS.iter().any(|p| Some(p.id) == provider.as_deref() && p.manage);
-    open(app, Playing { name, account, reference, converts, ..Playing::default() })
+    // The reference can be an address with a key, so it is not used.
+    let memory = if settings.keep_history { format!("cloud-{name}") } else { String::new() };
+    open(app, Playing { name, account, reference, converts, memory, ..Playing::default() })
 }
 
 fn open(app: &AppHandle, mut p: Playing) -> Result<()> {
     let state = app.state::<App>();
     let settings = state.engine.settings();
     (p.language, p.light) = (settings.language, settings.theme == "light");
-    p.texts = ["cannotPlay", "quality", "original", "audioTrack", "subtitles", "no", "otherPlayer", "loading"]
+    p.texts = ["cannotPlay", "quality", "original", "audioTrack", "subtitles", "no", "otherPlayer", "loading", "speed", "pip", "buffering"]
         .map(|k| (k, t(k)))
         .to_vec();
     let title = format!("{} – Downdraft", p.name);
