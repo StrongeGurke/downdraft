@@ -5,6 +5,7 @@
 
 mod adaptive;
 mod archive;
+mod backup;
 mod batch;
 mod bundle;
 mod components;
@@ -40,6 +41,7 @@ mod trackers;
 mod usenet;
 mod video;
 
+pub use backup::Preview as BackupPreview;
 pub use batch::{expand, extract_urls};
 pub use components::Component;
 pub use duplicates::{Duplicate, Reason};
@@ -51,7 +53,7 @@ pub use logos::site;
 pub use model::*;
 pub use providers::{AccountInfo, Availability, CacheState, Feed, Provider, Remote, RemoteFile, SignIn, AUTO_ACCOUNT, PROVIDERS};
 pub use search::{Release, Topic};
-pub use services::{ComponentState, RouteCheck, StreamInfo, StreamWish};
+pub use services::{ComponentState, RouteCheck, RouteReport, StreamInfo, StreamWish};
 pub use storage::{Service, SERVICES};
 pub use video::{Entry, Found};
 

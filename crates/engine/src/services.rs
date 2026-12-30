@@ -2,7 +2,7 @@
 //! components and checks of the network settings.
 
 use crate::{
-    archive, components,
+    archive, backup, components,
     engine::Engine,
     http,
     model::*,
@@ -53,6 +53,31 @@ pub struct StreamInfo {
     pub original: bool,
     pub audios: Vec<String>,
     pub subtitles: Vec<String>,
+}
+
+/// How downloads on a route are connected right now.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RouteReport {
+    pub route: Route,
+    /// The route can be used.
+    pub ready: bool,
+    /// Adapter the traffic is bound to, only for VPN.
+    pub interface: String,
+    pub address: String,
+    /// Proxy without its sign-in.
+    pub proxy: String,
+    /// Whether the proxy of Windows applies, only for direct.
+    pub system_proxy: bool,
+    /// Who looks up names: `system`, `vpn`, `proxy` or `tor`.
+    pub dns: String,
+    pub dns_servers: Vec<String>,
+    /// The address the outside world sees.
+    pub exit: String,
+    pub tor: bool,
+    pub millis: u64,
+    /// Why it cannot be used.
+    pub error: Option<Failure>,
 }
 
 /// How the outside world sees a route.
@@ -135,6 +160,70 @@ impl Engine {
         let v: serde_json::Value = client.get("https://check.torproject.org/api/ip").send().await?.json().await?;
         let ip = v["IP"].as_str().unwrap_or("").chars().take(64).collect();
         Ok(RouteCheck { ip, tor: v["IsTor"] == true })
+    }
+
+    /// Describes a route and tries it out. Nothing falls back to another one:
+    /// a route that does not work is reported as such.
+    pub async fn diagnose(&self, route: Route) -> RouteReport {
+        let settings = self.settings();
+        let mut r = RouteReport { route, ..RouteReport::default() };
+        r.dns = match route {
+            Route::Direct => "system",
+            Route::Vpn => "vpn",
+            Route::Proxy => "proxy",
+            Route::Tor => "tor",
+        }
+        .into();
+        match route {
+            Route::Direct => r.system_proxy = settings.use_system_proxy,
+            Route::Vpn => {
+                if let Ok(via) = self.net.vpn() {
+                    r.address = via.address.map(|a| a.to_string()).unwrap_or_default();
+                    r.dns_servers = via.dns.iter().map(ToString::to_string).collect();
+                    r.interface = via.name;
+                }
+            }
+            Route::Proxy => {
+                if let Ok(mut url) = url::Url::parse(settings.proxy_url.trim()) {
+                    let _ = url.set_username("");
+                    let _ = url.set_password(None);
+                    r.proxy = url.into();
+                }
+            }
+            Route::Tor => {}
+        }
+        let started = Instant::now();
+        match self.check_route(route).await {
+            Ok(check) => (r.ready, r.exit, r.tor) = (true, check.ip, check.tor),
+            Err(e) => r.error = Some(Failure { code: e.code().into(), message: e.to_string() }),
+        }
+        r.millis = started.elapsed().as_millis() as u64;
+        r
+    }
+
+    // ---- backup -----------------------------------------------------------
+
+    pub fn export_backup(&self) -> String {
+        backup::write(&self.settings(), &self.queues())
+    }
+
+    pub fn preview_backup(&self, text: &str) -> Result<backup::Preview> {
+        backup::preview(text, &self.settings())
+    }
+
+    /// Applies a backup. The configuration of before is kept as a file in the
+    /// data folder.
+    pub fn import_backup(&self, text: &str) -> Result<()> {
+        let (settings, queues) = backup::read(text, &self.settings())?;
+        let folder = self.data.join("backups");
+        std::fs::create_dir_all(&folder)?;
+        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S-%3f");
+        std::fs::write(folder.join(format!("before-import-{stamp}.json")), self.export_backup())?;
+        self.set_settings(settings)?;
+        for queue in queues {
+            self.save_queue(queue);
+        }
+        Ok(())
     }
 
     pub async fn check_news(&self, server: &NewsServer, password: Option<&str>) -> Result<()> {
