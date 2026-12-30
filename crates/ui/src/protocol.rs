@@ -53,6 +53,7 @@ pub enum Ask {
         route: Route,
     },
     ExportBackup,
+    UpdateVideoTool,
     PreviewBackup {
         text: String,
     },

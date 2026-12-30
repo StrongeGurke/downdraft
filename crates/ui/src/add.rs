@@ -37,6 +37,8 @@ pub struct State {
     probe: Option<Probe>,
     problem: Option<Failure>,
     wanted: Vec<bool>,
+    /// Narrows a long list of files or videos.
+    filter: String,
     name: String,
     dir: String,
     queue: String,
@@ -82,6 +84,7 @@ impl State {
             probe: None,
             problem: None,
             wanted: Vec::new(),
+            filter: String::new(),
             name: String::new(),
             dir: String::new(),
             queue: MAIN_QUEUE.into(),
@@ -659,7 +662,6 @@ fn status(app: &App, ui: &mut Ui, s: &mut State, act: &mut Act) {
 
 /// Files of a torrent or videos of a list, with a box in front of each.
 fn files(app: &App, ui: &mut Ui, s: &mut State, film: Option<&Found>) {
-    let th = &app.th;
     let rows: Vec<(String, String)> = match (film, &s.probe) {
         (Some(f), _) => f.entries.iter().map(|e| (e.title.clone(), String::new())).collect(),
         (None, Some(p)) if p.files.len() > 1 => p.files.iter().map(|f| (f.path.clone(), size(f.size))).collect(),
@@ -668,23 +670,28 @@ fn files(app: &App, ui: &mut Ui, s: &mut State, film: Option<&Found>) {
     if rows.is_empty() || rows.len() != s.wanted.len() {
         return;
     }
+    if rows.len() > 7 {
+        widgets::input(ui, &mut s.filter, t("filter"));
+    }
+    let query = s.filter.to_lowercase();
+    let shown: Vec<usize> = (0..rows.len()).filter(|&n| rows[n].0.to_lowercase().contains(&query)).collect();
     egui::Frame::new().stroke(ui.visuals().window_stroke).corner_radius(10).inner_margin(4).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        let all = s.wanted.iter().all(|w| *w);
+        // The box at the top is for what the filter leaves.
+        let all = !shown.is_empty() && shown.iter().all(|&n| s.wanted[n]);
         let label =
-            if film.is_some() { tf("nVideos", &[&rows.len().to_string()]) } else { tf("nFiles", &[&rows.len().to_string()]) };
+            if film.is_some() { tf("nVideos", &[&shown.len().to_string()]) } else { tf("nFiles", &[&shown.len().to_string()]) };
         if tick(ui, app, all, &label, "", true) {
-            s.wanted.iter_mut().for_each(|w| *w = !all);
+            shown.iter().for_each(|&n| s.wanted[n] = !all);
         }
-        let height = 28.0 * rows.len().min(7) as f32;
-        egui::ScrollArea::vertical().id_salt("files").max_height(height).show_rows(ui, 28.0, rows.len(), |ui, range| {
-            for n in range {
+        let height = 28.0 * shown.len().min(7) as f32;
+        egui::ScrollArea::vertical().id_salt("files").max_height(height).show_rows(ui, 28.0, shown.len(), |ui, range| {
+            for &n in &shown[range] {
                 if tick(ui, app, s.wanted[n], &rows[n].0, &rows[n].1, false) {
                     s.wanted[n] = !s.wanted[n];
                 }
             }
         });
-        let _ = th;
     });
 }
 

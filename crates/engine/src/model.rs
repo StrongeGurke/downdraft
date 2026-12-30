@@ -431,6 +431,8 @@ pub struct VideoOptions {
     pub subtitles: bool,
     pub languages: String,
     pub metadata: bool,
+    /// Marks the chapters of the page in the file.
+    pub chapters: bool,
 }
 
 impl Default for VideoOptions {
@@ -442,6 +444,7 @@ impl Default for VideoOptions {
             subtitles: false,
             languages: "en.*,de.*".into(),
             metadata: true,
+            chapters: true,
         }
     }
 }

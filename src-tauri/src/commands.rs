@@ -49,6 +49,7 @@ async fn run(app: &AppHandle, ask: Ask) -> Result<Value> {
         Ask::Availability { url, source } => json(e.availability(&url, source.as_deref()).await?),
         Ask::Diagnose { route } => json(e.diagnose(route).await),
         Ask::ExportBackup => json(e.export_backup()),
+        Ask::UpdateVideoTool => json(e.update_video_tool().await?),
         Ask::PreviewBackup { text } => json(e.preview_backup(&text)?),
         Ask::ImportBackup { text } => {
             e.import_backup(&text)?;

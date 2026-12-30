@@ -540,6 +540,13 @@ impl Engine {
         })
     }
 
+    /// Updates yt-dlp on request and returns the version it has then.
+    pub async fn update_video_tool(&self) -> Result<String> {
+        let settings = self.settings();
+        let _tor = (settings.route == Route::Tor).then(|| self.keep_tor());
+        crate::video::update(&self.components_dir(), &self.net, settings.route, &settings).await
+    }
+
     // ---- search -------------------------------------------------------------
 
     async fn indexer(&self, id: &str) -> Result<(search::Clients, Indexer, String)> {

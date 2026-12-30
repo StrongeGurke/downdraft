@@ -187,7 +187,30 @@ fn choice(o: &VideoOptions) -> Vec<String> {
     if o.metadata {
         add(&["--embed-metadata"]);
     }
+    if o.chapters {
+        add(&["--embed-chapters"]);
+    }
     a
+}
+
+/// Updates yt-dlp now, along the chosen route, and returns its version.
+pub async fn update(root: &Path, net: &Arc<Router>, route: Route, settings: &Settings) -> Result<String> {
+    // The address only says that this call is not about a particular site.
+    let run = |args: &'static [&'static str]| async move {
+        let mut c = command(root, net, route, settings, &http::parse_url("https://github.com/")?).await?;
+        c.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let tree = process::Tree::new();
+        let child = tree.spawn(&mut c)?;
+        let out = tokio::time::timeout(Duration::from_secs(120), child.wait_with_output())
+            .await
+            .map_err(|_| Error::Network("the update did not finish in time".into()))??;
+        if !out.status.success() {
+            return Err(problem(&String::from_utf8_lossy(&out.stderr)));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    };
+    run(&["--update-to", "stable"]).await?;
+    Ok(run(&["--version"]).await?.chars().take(40).collect())
 }
 
 /// yt-dlp replaces itself and checks the checksum of its publisher.
@@ -315,6 +338,8 @@ mod tests {
         let a = choice(&o);
         assert!(a.contains(&"bv*[height<=720]+ba/b[height<=720]/bv*+ba/b".to_owned()));
         assert!(a.contains(&"en--execcalc".to_owned()));
+        assert!(a.contains(&"--embed-chapters".to_owned()));
+        assert!(!choice(&VideoOptions { chapters: false, ..o.clone() }).contains(&"--embed-chapters".to_owned()));
         let o = VideoOptions { quality: "audio".into(), audio: "--exec".into(), ..Default::default() };
         assert!(!choice(&o).contains(&"--exec".to_owned()));
     }

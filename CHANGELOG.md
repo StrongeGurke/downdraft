@@ -15,6 +15,14 @@ Release notes of each version are in [docs/releases](docs/releases).
 - Backup and restore without credentials, diagnosis of routes, a security overview.
 - Extension 0.4.0: rules per website, media list with selection, more context menus.
 - Player: keyboard shortcuts, speed, picture in picture, buffering, resume position.
+- Player: subtitle files beside a video or chosen by hand, subtitle size and background, choice of the sound track.
+- Videos: chapter marks, a filter for long lists, updating yt-dlp on request.
+
+### Security
+
+- Zip files with symbolic links are refused, and unpacked files are marked as downloaded.
+- FFmpeg only reads the files it is given and only as media, so no playlist can send it past the chosen route.
+- A cache check counts only if the service says it worked.
 
 ### Changed
 

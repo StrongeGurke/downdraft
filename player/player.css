@@ -87,3 +87,26 @@ button {
 #pip {
   margin-left: 0;
 }
+video::cue {
+  color: #fff;
+  background: #000a;
+}
+video.clear::cue {
+  background: transparent;
+  text-shadow:
+    0 0 3px #000,
+    0 0 3px #000;
+}
+video[data-size="small"]::cue {
+  font-size: 75%;
+}
+video[data-size="large"]::cue {
+  font-size: 140%;
+}
+footer {
+  flex-wrap: wrap;
+}
+input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+}

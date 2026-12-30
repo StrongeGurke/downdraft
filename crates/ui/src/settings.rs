@@ -698,6 +698,13 @@ fn videos(app: &mut App, ui: &mut Ui) {
     let mut v = app.settings.video.clone();
     let mut changed = video_choice(ui, &th, &mut v, &[]);
     changed |= toggle(ui, &th, &mut v.metadata, t("metadata"), "");
+    changed |= toggle(ui, &th, &mut v.chapters, t("chapters"), "");
+    if app.installed("yt-dlp") && app.installed("ffmpeg") {
+        if button(ui, &th, "refresh-cw", t("updateYtdlp"), Look::Plain).clicked() {
+            app.test("ytdlp".into(), Ask::UpdateVideoTool, |_, v| tf("ytdlpVersion", &[v.as_str().unwrap_or("?")]));
+        }
+        result(app, ui, "ytdlp");
+    }
     if changed {
         app.change(|s| s.video = v);
     }

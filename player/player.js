@@ -120,12 +120,69 @@ video.ontimeupdate = () => {
 video.onpause = () => remember(video.currentTime);
 addEventListener("pagehide", () => remember(video.currentTime));
 video.onloadedmetadata = () => {
+  soundTracks();
   const before = positions().find(([k]) => k === now.memory)?.[1];
   if (before && video.currentTime < 1 && before < video.duration) video.currentTime = before;
   video.playbackRate = video.defaultPlaybackRate;
 };
 
 // ---- picture in picture and keys ---------------------------------------------
+
+// ---- subtitles and sound tracks of files on this computer ---------------------
+
+const look = load("subtitles") ?? { size: "medium", back: true };
+function dress() {
+  video.dataset.size = look.size;
+  video.classList.toggle("clear", !look.back);
+  store("subtitles", look);
+}
+$("#subsize span").textContent = t.subSize;
+const size = $("#subsize select");
+size.replaceChildren(...["small", "medium", "large"].map((v) => new Option(t[`sub${v[0].toUpperCase()}${v.slice(1)}`], v)));
+size.value = look.size;
+size.onchange = () => ((look.size = size.value), dress());
+$("#subback span").textContent = t.subBack;
+$("#subback input").checked = look.back;
+$("#subback input").onchange = (e) => ((look.back = e.target.checked), dress());
+dress();
+
+function addTrack(language, text, shown) {
+  const track = document.createElement("track");
+  track.kind = "subtitles";
+  track.label = language || t.subtitles;
+  if (language) track.srclang = language;
+  track.src = URL.createObjectURL(new Blob([text], { type: "text/vtt" }));
+  video.append(track);
+  if (shown) track.track.mode = "showing";
+  $("#subsize").hidden = $("#subback").hidden = false;
+}
+
+if (now.url) {
+  now.tracks.forEach(([language, text], i) => addTrack(language, text, i === 0));
+  $("#subload").hidden = false;
+  $("#subload").textContent = t.subLoad;
+  $("#subload").onclick = () => $("#subfile").click();
+  $("#subfile").onchange = async () => {
+    const file = $("#subfile").files[0];
+    if (!file || file.size > 2 << 20) return;
+    let text = await file.text();
+    if (/\.srt$/i.test(file.name)) text = `WEBVTT\n\n${text.replace(/\r/g, "").replace(/(\d\d:\d\d:\d\d),(\d{3})/g, "$1.$2")}`;
+    [...video.textTracks].forEach((x) => (x.mode = "disabled"));
+    addTrack("", text, true);
+  };
+}
+
+/** Offers the sound tracks if the file has several and the web view tells. */
+function soundTracks() {
+  const list = [...(video.audioTracks ?? [])];
+  if (now.converts || list.length < 2) return;
+  const box = $("#audio");
+  box.hidden = false;
+  box.querySelector("span").textContent = t.audioTrack;
+  const select = box.querySelector("select");
+  select.replaceChildren(...list.map((a, i) => new Option(a.label || a.language || `${i + 1}`, i, false, a.enabled)));
+  select.onchange = () => list.forEach((a, i) => (a.enabled = i === Number(select.value)));
+}
 
 const pip = async () => {
   try {

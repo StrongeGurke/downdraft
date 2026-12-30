@@ -675,3 +675,13 @@ e_uncached	The service does not have it in its cache, and only cached files are 
 e_cacheUnknown	No service can say whether it is cached, so nothing was started.	Kein Dienst kann sagen, ob es im Cache ist, deshalb wurde nichts gestartet.
 e_archive	The archive was not unpacked because it is unsafe or too large.	Das Archiv wurde nicht entpackt, weil es unsicher oder zu groß ist.
 onlyAll	All	Alle
+chapters	Chapter marks	Kapitelmarken
+filter	Filter	Filtern
+subSize	Subtitle size	Untertitelgröße
+subSmall	Small	Klein
+subMedium	Normal	Normal
+subLarge	Large	Groß
+subBack	Background	Hintergrund
+subLoad	Load subtitles…	Untertitel laden…
+updateYtdlp	Update yt-dlp now	yt-dlp jetzt aktualisieren
+ytdlpVersion	yt-dlp is now at version {0}.	yt-dlp hat jetzt Version {0}.
