@@ -134,5 +134,5 @@ it when it quits, when you ask for it, or after 10 to 20 idle minutes without a 
 
 ## Releases
 
-The CI builds the installer once, installs it, uses it from Firefox and keeps it. A tag on the same commit makes `release.yml` sign and
+The CI builds the installer once, installs it, uses it from Firefox and Chrome and keeps it. A tag on the same commit makes `release.yml` sign and
 publish exactly that file. The extension has its own version and is only signed again when it has changed.

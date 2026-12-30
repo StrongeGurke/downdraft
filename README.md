@@ -21,9 +21,11 @@ The interface is native: no browser engine, drawn by the graphics card, open in 
 - **Adaptive connections**: a download starts with 8 and only takes more while they make it faster. It backs off when the server
   refuses, and remembers what worked for each website. Limits are shared fairly, with a priority per download and limits per
   queue and website.
-- **Focus mode** slows things down while you play or work, by hand, when a program fills the screen or on battery.
+- **Focus mode** slows things down while you play or work, by hand, when a program fills the screen, on battery or on a
+  metered connection. A boost lifts the limit for half an hour.
 - **History and statistics**: search everything that has finished, load it again, see totals per website, type and day, export
   as CSV or JSON.
+- **A compact list**, keyboard control throughout, and one view of the jobs in all your cloud accounts.
 - **Duplicates** are pointed out before you download them, with the reason and never by deleting anything.
 - **Reliable resume**, checked against size, ETag and modification date, and expired links can be replaced.
 - **HLS video streams** (`.m3u8`), including AES-128, saved as a single file. Separate audio tracks are joined with FFmpeg,
