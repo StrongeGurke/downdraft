@@ -716,14 +716,18 @@ impl Api {
             ("torbox", Some(hash), _) => {
                 let v = self.get(format!("{TORBOX}/torrents/checkcached?format=object&hash={}", enc(hash))).await?;
                 match &v["data"] {
+                    _ if v["success"] != true => CacheState::Unknown,
                     Value::Object(o) => known(!o.is_empty()),
-                    Value::Null if v["success"] == true => CacheState::Missing,
+                    Value::Null => CacheState::Missing,
                     _ => CacheState::Unknown,
                 }
             }
             ("premiumize", _, Some(link)) => {
                 let v = self.post(format!("{PREMIUMIZE}/cache/check"), vec![("items[]", link.into())]).await?;
-                v["response"][0].as_bool().map_or(CacheState::Unknown, known)
+                match v["response"][0].as_bool() {
+                    Some(yes) if v["status"] == "success" => known(yes),
+                    _ => CacheState::Unknown,
+                }
             }
             ("offcloud", Some(hash), _) => {
                 let v = self.offcloud("cache", json!({ "hashes": [hash] })).await?;

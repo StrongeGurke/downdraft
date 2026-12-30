@@ -416,6 +416,10 @@ async fn only_documented_cache_checks_are_trusted() {
         ("offcloud", json!({"cachedItems": [crate::torrent::info_hash(MAGNET).unwrap().to_uppercase()]}), CacheState::Cached),
         ("offcloud", json!({"cachedItems": []}), CacheState::Missing),
         ("offcloud", json!({"surprise": true}), CacheState::Unknown),
+        // An answer that does not say it worked says nothing.
+        ("torbox", json!({"data": {"h": {}}}), CacheState::Unknown),
+        ("premiumize", json!({"status": "success", "response": ["true"]}), CacheState::Unknown),
+        ("offcloud", json!({"cachedItems": "all"}), CacheState::Unknown),
         ("realdebrid", json!({}), CacheState::Unknown),
         ("alldebrid", json!({}), CacheState::Unknown),
     ];
@@ -494,4 +498,39 @@ async fn cached_only_refuses_services_that_cannot_say() {
     }
     assert!(log.lock().unwrap().is_empty());
     assert_eq!(e.availability(MAGNET, None).await.unwrap(), [Availability { account: "t".into(), state: CacheState::Unknown }]);
+}
+
+#[tokio::test]
+async fn a_failing_cache_check_is_never_a_yes() {
+    for id in ["torbox", "premiumize", "offcloud"] {
+        // Not found, an answer that is no answer, and reported failures that
+        // carry something that looks like a yes.
+        for answer in [
+            None,
+            Some(json!("<html>maintenance</html>")),
+            Some(json!({"success": false, "error": "BAD_TOKEN", "data": {"h": {}}})),
+            Some(json!({"status": "error", "message": "x", "response": [true], "cachedItems": "x"})),
+        ] {
+            let (base, _) = serve(Box::new(move |_| answer.clone())).await;
+            let state = api(id, &base).availability(&Order::Magnet(MAGNET.into())).await;
+            assert!(!matches!(state, Ok(CacheState::Cached)), "{id}: {state:?}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cached_only_stops_when_the_check_fails() {
+    for account in ["t", AUTO_ACCOUNT] {
+        let (base, log) = serve(Box::new(|_| None)).await;
+        let d = tempfile::tempdir().unwrap();
+        let e = engine(d.path(), &base);
+        let mut s = e.settings();
+        (s.cached_only, s.retries) = (true, 0);
+        e.set_settings(s).unwrap();
+        let new = NewDownload { url: MAGNET.into(), account: Some(account.into()), keep: true, ..Default::default() };
+        e.add(vec![new], true).unwrap();
+        until(&e, "the failure", |i| i[0].status == Status::Failed).await;
+        let log = log.lock().unwrap();
+        assert!(!log.is_empty() && log.iter().all(|l| l.contains("checkcached")), "{account}: {log:?}");
+    }
 }
