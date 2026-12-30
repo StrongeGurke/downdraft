@@ -151,7 +151,10 @@ impl Inner {
 
     /// Names of running downloads whose partial file may not exist yet.
     fn taken(&self, except: Id) -> Vec<PathBuf> {
-        self.items.iter().filter(|x| x.id != except && !x.auto_name && x.status == Status::Active).map(Item::path).collect()
+        // After a detection the partial file is gone, but its entry can still be
+        // removed or retried, so the name stays its own.
+        let holds = |x: &Item| x.status == Status::Active || x.scan == Some(ScanState::Threat) && x.completed_at.is_none();
+        self.items.iter().filter(|x| x.id != except && !x.auto_name && holds(x)).map(Item::path).collect()
     }
 
     /// Drops finished downloads from the list, never their files.

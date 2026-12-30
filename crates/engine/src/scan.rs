@@ -64,7 +64,8 @@ fn names_a_threat(output: &str) -> bool {
         let Some((_, found)) = line.rsplit_once(" found ") else { return false };
         let mut words = found.split_whitespace();
         words.next().and_then(|n| n.parse::<u32>().ok()).is_some_and(|n| n > 0)
-            && words.next().is_some_and(|w| w.starts_with("threat"))
+            // The tool has both wordings.
+            && words.next().is_some_and(|w| w.starts_with("threat") || w.starts_with("detection"))
     };
     output.contains("LIST OF DETECTED THREATS") || output.lines().any(counted)
 }
@@ -112,6 +113,9 @@ pub(crate) mod tests {
         let listed = "<====LIST OF DETECTED THREATS====>\r\nThreat : Virus:DOS/EICAR_Test_File\r\n";
         assert_eq!(verdict(Some(2), found), ScanState::Threat);
         assert_eq!(verdict(Some(2), listed), ScanState::Threat);
+        assert_eq!(verdict(Some(2), "Scanning C:\\a.exe found 1 detections."), ScanState::Threat);
+        // Letters the console cannot show arrive as question marks.
+        assert_eq!(verdict(Some(2), "Scanning C:\\??????.exe found 3 threats."), ScanState::Threat);
         // A name that looks like an error code does not hide a detection.
         assert_eq!(verdict(Some(2), "Scanning C:\\0x8.exe found 2 threats."), ScanState::Threat);
         for failed in [

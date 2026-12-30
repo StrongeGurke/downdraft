@@ -938,6 +938,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_name_stays_reserved_after_a_detection() {
+        let d = tempfile::tempdir().unwrap();
+        let engine = scanning(d.path());
+        let first = fetch(&engine, "dd-test-virus.bin", vec![7; 1000]).await;
+        // Its partial file is gone, but the entry can still be removed or
+        // retried, which must never touch another download's data.
+        let second = fetch(&engine, "dd-test-virus.bin", vec![7; 1000]).await;
+        assert_ne!(first.part_path(), second.part_path());
+    }
+
+    #[tokio::test]
     async fn a_download_that_cannot_be_deleted_is_admitted() {
         let d = tempfile::tempdir().unwrap();
         let engine = scanning(d.path());
