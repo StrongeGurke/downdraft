@@ -1,0 +1,33 @@
+# Upgrades the release before with the build of main and checks the user's data.
+# Run this before tagging: push the commit to the branch "upgrade-test".
+name: Upgrade test
+on:
+  push:
+    branches: [upgrade-test]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  upgrade:
+    strategy:
+      fail-fast: false
+      matrix: { mode: [update, manual] }
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - name: Take the build of main
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          sha=$(git rev-parse origin/main)
+          run=$(gh run list --workflow ci.yml --branch main --event push --commit "$sha" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          test -n "$run" || { echo "::error::main has no successful CI run"; exit 1; }
+          echo "Build of $sha, run $run"
+          gh run download "$run" --name app --dir new
+          gh release download --pattern '*-setup.exe' --dir old
+          sha256sum new/setup.exe old/*.exe
+      - name: Upgrade
+        shell: bash
+        run: node scripts/test-upgrade.mjs "$(ls old/*.exe)" new/setup.exe ${{ matrix.mode }} "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
