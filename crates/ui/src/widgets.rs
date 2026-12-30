@@ -84,7 +84,8 @@ pub fn button_in(ui: &mut Ui, th: &Theme, symbol: &str, text: &str, look: Look, 
     r
 }
 
-fn focus(ui: &Ui, th: &Theme, r: &Response, radius: f32) {
+/// Shows where the keyboard is.
+pub fn focus(ui: &Ui, th: &Theme, r: &Response, radius: f32) {
     if r.has_focus() {
         ui.painter().rect_stroke(r.rect.expand(2.0), radius + 2.0, Stroke::new(2.0, th.accent), StrokeKind::Outside);
     }
@@ -388,6 +389,8 @@ pub fn facts(ui: &mut Ui, th: &Theme, list: &[(&str, String)]) {
         let width = ui.available_width();
         let name = ui.fonts_mut(|f| f.layout_no_wrap((*label).into(), regular(14.0), th.dim));
         let (rect, r) = ui.allocate_exact_size(vec2(width, 21.0), Sense::click());
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{label}: {value}")));
+        focus(ui, th, &r, 4.0);
         let used = name.size().x + 14.0;
         ui.painter().galley(pos2(rect.left(), rect.center().y - name.size().y / 2.0), name, th.dim);
         let place = Rect::from_min_max(pos2(rect.left() + used, rect.top()), rect.max);

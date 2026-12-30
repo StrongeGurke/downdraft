@@ -80,6 +80,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, s: &mut State) {
             let r = Rect::from_min_size(side.min + vec2(10.0, 2.0 + each * n as f32), vec2(194.0, each - 2.0));
             let b = ui.interact(r, egui::Id::unique(("page", n)), Sense::click());
             b.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, s.page == n, t(id)));
+            widgets::focus(ui, &th, &b, 8.0);
             let on = s.page == n;
             if on || b.hovered() {
                 ui.painter().rect_filled(r, 8.0, if on { th.soft } else { th.hover });
@@ -398,6 +399,7 @@ fn cloud_first(app: &mut App, ui: &mut Ui) {
 }
 
 fn accents(app: &mut App, ui: &mut Ui) {
+    switch(app, ui, t("compactList"), "", |s| &mut s.compact);
     let th = app.th;
     field(ui, &th, t("accent"), |ui| {
         ui.horizontal(|ui| {
@@ -405,6 +407,7 @@ fn accents(app: &mut App, ui: &mut Ui) {
                 let (r, b) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
                 let on = app.settings.accent == id;
                 b.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, id));
+                widgets::focus(ui, &th, &b, 16.0);
                 ui.painter().circle_filled(r.center(), 14.0, th.tint(hue));
                 if on {
                     ui.painter().circle_stroke(r.center(), 17.0, Stroke::new(2.0, th.tint(hue)));
@@ -728,6 +731,7 @@ fn types(app: &mut App, ui: &mut Ui, s: &mut State) {
         let open = s.open_type == c.id;
         let (r, b) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
         b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::DisclosureTriangle, true, &name));
+        widgets::focus(ui, &th, &b, 8.0);
         if b.hovered() || open {
             ui.painter().rect_filled(r, 8.0, th.hover);
         }

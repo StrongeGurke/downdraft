@@ -974,6 +974,8 @@ pub struct Settings {
     pub auto_update: bool,
     pub theme: String,
     pub accent: String,
+    /// One line per download in the list.
+    pub compact: bool,
     /// `full`, `reduced` or `off`.
     pub effects: String,
     pub language: String,
@@ -1067,6 +1069,7 @@ impl Default for Settings {
             autostart: false,
             auto_update: true,
             theme: "dark".into(),
+            compact: false,
             accent: "leaf".into(),
             effects: "full".into(),
             language: "en".into(),

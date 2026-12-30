@@ -321,6 +321,7 @@ pub fn app(ctx: &egui::Context, view: &str, language: &str, theme: &str, asked: 
     (app.now.speed, app.now.disk, app.now.up, app.now.peak, app.now.left) = (89 * MB, 87 * MB, 1700 << 10, 112 * MB, Some(312.0));
     match view {
         "details" => (app.selection, app.details) = (vec![2], true),
+        "compact" => app.settings.compact = true,
         "island" => app.island.open = true,
         "notice" => app.notify(crate::text::tf("tFailed", &["annual-report-2026.pdf"]), Tone::Bad, app.remedy(8)),
         "empty" => {
@@ -371,9 +372,10 @@ pub fn app(ctx: &egui::Context, view: &str, language: &str, theme: &str, asked: 
 }
 
 /// All views that can be shown.
-pub const VIEWS: [&str; 33] = [
+pub const VIEWS: [&str; 34] = [
     "main",
     "details",
+    "compact",
     "island",
     "notice",
     "empty",

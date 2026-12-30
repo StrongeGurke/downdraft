@@ -697,3 +697,4 @@ backupPassword	Password for keys (optional)	Passwort für Schlüssel (optional)
 backupPasswordHint	At least 10 characters	Mindestens 10 Zeichen
 backupPasswordOld	Password of the backup	Passwort der Sicherung
 importKeys	This backup carries encrypted keys and passwords. Leave the password empty to skip them.	Diese Sicherung enthält verschlüsselte Schlüssel und Passwörter. Ohne Passwort werden sie nicht übernommen.
+compactList	Compact list	Kompakte Liste

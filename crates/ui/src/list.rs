@@ -12,6 +12,15 @@ use downdraft_engine::{Id, Item, Kind, Priority, ScanState, Stage, Status, MAIN_
 use eframe::egui::{self, pos2, vec2, Align, Key, Rect, Sense, Ui};
 
 const ROW: f32 = 66.0;
+const COMPACT_ROW: f32 = 40.0;
+
+fn row_height(app: &App) -> f32 {
+    if app.settings.compact {
+        COMPACT_ROW
+    } else {
+        ROW
+    }
+}
 
 pub fn stage(s: Stage) -> &'static str {
     match s {
@@ -118,7 +127,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     if let Some(to) = ui.data_mut(|d| d.remove_temp::<f32>(egui::Id::unique("scroll-to"))) {
         scroll = scroll.vertical_scroll_offset(to);
     }
-    let out = scroll.show_rows(ui, ROW, ids.len(), |ui, range| {
+    let out = scroll.show_rows(ui, row_height(app), ids.len(), |ui, range| {
         for n in range {
             let Some(i) = app.items.get(&ids[n]).cloned() else { continue };
             row(app, ui, n, &i, &ids);
@@ -129,7 +138,8 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 
 fn row(app: &mut App, ui: &mut Ui, n: usize, i: &Item, ids: &[Id]) {
     let th = app.th;
-    let (full, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
+    let (height, compact) = (row_height(app), app.settings.compact);
+    let (full, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let rect = full.shrink2(vec2(10.0, 0.0));
     let r = ui.interact(rect, egui::Id::unique(("row", i.id)), Sense::click());
     let state = describe(app, i);
@@ -138,47 +148,55 @@ fn row(app: &mut App, ui: &mut Ui, n: usize, i: &Item, ids: &[Id]) {
     if chosen || r.hovered() || r.context_menu_opened() {
         ui.painter().rect_filled(rect, 10.0, if chosen { th.soft } else { th.hover });
     }
+    widgets::focus(ui, &th, &r, 10.0);
     app.want_logo(i.id);
-    let tile = Rect::from_min_size(rect.min + vec2(10.0, 12.0), vec2(42.0, 42.0));
+    let side = if compact { 28.0 } else { 42.0 };
+    let tile = Rect::from_min_size(rect.min + vec2(10.0, (height - side) / 2.0), egui::Vec2::splat(side));
     app.art.tile(ui, &th, tile, i);
 
     let tools = Rect::from_min_max(pos2(rect.right() - 138.0, rect.top()), rect.max);
     let body = Rect::from_min_max(pos2(tile.right() + 14.0, rect.top() + 7.0), pos2(tools.left() - 6.0, rect.bottom()));
-    let line = |k: f32| Rect::from_min_size(pos2(body.left(), body.top() + k), vec2(body.width(), 20.0));
     let done = i.status == Status::Completed;
-    let shift = if done { 7.0 } else { 0.0 };
-    let head = line(shift);
-    let place = Rect::from_min_max(pos2(head.left() + head.width() * 0.42, head.top()), head.max);
-    let used = widgets::paint_line(ui, place, Align::Max, &state, regular(14.5), if bad(i) { th.bad } else { th.dim });
-    widgets::paint_line(
-        ui,
-        Rect::from_min_max(head.min, pos2(head.right() - used - 16.0, head.bottom())),
-        Align::Min,
-        &i.file_name,
-        bold(14.5),
-        th.text,
-    );
-    if !done {
-        bar(ui, app, i, Rect::from_min_size(pos2(body.left(), body.top() + 24.0), vec2(body.width(), 5.0)));
+    if compact {
+        one_line(app, ui, i, &state, Rect::from_min_max(pos2(body.left(), rect.top()), pos2(body.right(), rect.bottom())));
+    } else {
+        let line = |k: f32| Rect::from_min_size(pos2(body.left(), body.top() + k), vec2(body.width(), 20.0));
+        let shift = if done { 7.0 } else { 0.0 };
+        let head = line(shift);
+        let place = Rect::from_min_max(pos2(head.left() + head.width() * 0.42, head.top()), head.max);
+        let used = widgets::paint_line(ui, place, Align::Max, &state, regular(14.5), if bad(i) { th.bad } else { th.dim });
+        widgets::paint_line(
+            ui,
+            Rect::from_min_max(head.min, pos2(head.right() - used - 16.0, head.bottom())),
+            Align::Min,
+            &i.file_name,
+            bold(14.5),
+            th.text,
+        );
+        if !done {
+            bar(ui, app, i, Rect::from_min_size(pos2(body.left(), body.top() + 24.0), vec2(body.width(), 5.0)));
+        }
+        let foot = line(if done { 28.0 } else { 33.0 });
+        let kind = extension(&i.file_name);
+        let amount = match (done, i.total) {
+            (true, _) => size(i.total.unwrap_or(i.downloaded)),
+            (false, Some(n)) => format!("{} / {}", size(i.downloaded), size(n)),
+            (false, None) => size(i.downloaded),
+        };
+        let left = [kind, amount, i.info.site.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ·  ");
+        widgets::paint_line(ui, foot, Align::Min, &left, regular(13.0), th.dim);
+        let right = match i.total.filter(|&n| n > 0) {
+            Some(n) if done && i.seeding => tf("ratio", &[&crate::text::decimal(i.uploaded as f64 / n as f64)]),
+            Some(n) if !done => percent(i.downloaded as f64 / n as f64, usize::from(i.status == Status::Active)),
+            _ => String::new(),
+        };
+        widgets::paint_line(ui, foot, Align::Max, &right, regular(13.0), th.dim);
     }
-    let foot = line(if done { 28.0 } else { 33.0 });
-    let kind = extension(&i.file_name);
-    let amount = match (done, i.total) {
-        (true, _) => size(i.total.unwrap_or(i.downloaded)),
-        (false, Some(n)) => format!("{} / {}", size(i.downloaded), size(n)),
-        (false, None) => size(i.downloaded),
-    };
-    let left = [kind, amount, i.info.site.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ·  ");
-    widgets::paint_line(ui, foot, Align::Min, &left, regular(13.0), th.dim);
-    let right = match i.total.filter(|&n| n > 0) {
-        Some(n) if done && i.seeding => tf("ratio", &[&crate::text::decimal(i.uploaded as f64 / n as f64)]),
-        Some(n) if !done => percent(i.downloaded as f64 / n as f64, usize::from(i.status == Status::Active)),
-        _ => String::new(),
-    };
-    widgets::paint_line(ui, foot, Align::Max, &right, regular(13.0), th.dim);
 
     let mut buttons = ui.new_child(
-        egui::UiBuilder::new().max_rect(tools.shrink2(vec2(6.0, 17.0))).layout(egui::Layout::right_to_left(Align::Center)),
+        egui::UiBuilder::new()
+            .max_rect(tools.shrink2(vec2(6.0, (height - 32.0) / 2.0)))
+            .layout(egui::Layout::right_to_left(Align::Center)),
     );
     buttons.spacing_mut().item_spacing.x = 0.0;
     if icon_button(&mut buttons, &th, "x", t("remove")).clicked() {
@@ -211,6 +229,19 @@ fn row(app: &mut App, ui: &mut Ui, n: usize, i: &Item, ids: &[Id]) {
         primary(app, i);
     }
     r.context_menu(|ui| menu(app, ui));
+}
+
+/// A row of the compact list: name and state, the progress as a thin line.
+fn one_line(app: &App, ui: &mut Ui, i: &Item, state: &str, body: Rect) {
+    let th = app.th;
+    let text = Rect::from_center_size(body.center(), vec2(body.width(), 20.0));
+    let place = Rect::from_min_max(pos2(text.left() + text.width() * 0.45, text.top()), text.max);
+    let used = widgets::paint_line(ui, place, Align::Max, state, regular(13.5), if bad(i) { th.bad } else { th.dim });
+    let name = Rect::from_min_max(text.min, pos2(text.right() - used - 16.0, text.bottom()));
+    widgets::paint_line(ui, name, Align::Min, &i.file_name, bold(13.5), th.text);
+    if i.status != Status::Completed {
+        bar(ui, app, i, Rect::from_min_size(pos2(body.left(), body.bottom() - 5.0), vec2(body.width(), 3.0)));
+    }
 }
 
 pub fn extension(name: &str) -> String {
@@ -286,11 +317,11 @@ fn keys(app: &mut App, ui: &Ui, ids: &[Id]) {
             app.anchor = n;
         }
         let (at, height) = ui.data(|d| d.get_temp::<(f32, f32)>(egui::Id::unique("scroll-at"))).unwrap_or((0.0, 400.0));
-        let y = n as f32 * ROW;
+        let y = n as f32 * row_height(app);
         let to = if y < at {
             Some(y)
-        } else if y + ROW > at + height {
-            Some(y + ROW - height)
+        } else if y + row_height(app) > at + height {
+            Some(y + row_height(app) - height)
         } else {
             None
         };

@@ -192,6 +192,7 @@ fn row(app: &mut App, ui: &mut Ui, account: &str, named: Option<String>, r: &Rem
     let open = app.cloud.open == key;
     let b = ui.interact(rect, egui::Id::unique(("remote", &key)), Sense::click());
     b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, r.ready, &r.name));
+    widgets::focus(ui, &th, &b, 10.0);
     if open || b.hovered() {
         ui.painter().rect_filled(rect, 10.0, th.hover);
     }

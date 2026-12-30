@@ -9,6 +9,7 @@ Release notes of each version are in [docs/releases](docs/releases).
 - Adaptive number of connections, what worked per website, limits per queue and website, priorities with fair shares.
 - Focus mode, by hand, in full screen or on battery, and profiles for speed, connections and routes.
 - History with search, statistics and export, tags, and reasons for possible duplicates.
+- A compact list, and a visible keyboard focus on every control.
 - One overview of the jobs in all cloud accounts.
 - A half-hour boost, focus mode on metered connections, free space in the statistics.
 - A failed copy to a storage target is tried again.

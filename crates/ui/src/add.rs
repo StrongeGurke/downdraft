@@ -699,6 +699,7 @@ fn tick(ui: &mut Ui, app: &App, on: bool, label: &str, right: &str, strong: bool
     let th = &app.th;
     let (r, b) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
     b.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, label));
+    widgets::focus(ui, &app.th, &b, 6.0);
     if b.hovered() {
         ui.painter().rect_filled(r, 6.0, th.hover);
     }

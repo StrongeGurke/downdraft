@@ -173,6 +173,8 @@ fn sidebar(app: &mut App, ui: &mut Ui) {
     let mut ui = child(ui, Rect::from_min_max(pos2(ui.max_rect().left(), bottom - below), ui.max_rect().max));
     if let Some(v) = app.update.version.clone().filter(|_| app.update.ready || app.update.portable) {
         let (r, b) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::click());
+        b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tf("updateReady", &[&v])));
+        widgets::focus(&ui, &th, &b, 10.0);
         let r = r.shrink2(vec2(10.0, 0.0));
         ui.painter().rect_filled(r, 10.0, th.accent);
         art::put(&ui, "rotate-cw", pos2(r.left() + 20.0, r.center().y), 18.0, th.on_accent);
@@ -242,6 +244,9 @@ fn entry(app: &App, ui: &mut Ui, symbol: &str, tint: egui::Color32, text: &str, 
     let (r, b) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
     b.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, on, text));
     let r = r.shrink2(vec2(10.0, 0.0));
+    if b.has_focus() {
+        ui.painter().rect_stroke(r, 8.0, egui::Stroke::new(2.0, th.accent), egui::StrokeKind::Inside);
+    }
     if on || b.hovered() {
         ui.painter().rect_filled(r, 8.0, if on { th.soft } else { th.hover });
     }
