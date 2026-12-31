@@ -535,6 +535,9 @@ pub struct Secrets {
     pub username: String,
     pub password: String,
     pub cookie: String,
+    /// Kept from earlier versions so that no stored data gets lost. Nothing sets
+    /// them, and they are not sent: a redirect would carry them to another host.
+    pub headers: Vec<(String, String)>,
     /// Trackers the user has added to this torrent.
     pub trackers: Vec<String>,
 }

@@ -25,7 +25,7 @@ latest version receives fixes, and Downdraft installs it by itself.
   IPv4 sockets to the adapter and asks DNS through it; IPv6 is not used there, so nothing can leave beside the tunnel.
 - **Parsers** of torrent and NZB files, playlists, DNS and feed answers are tested with thousands of damaged inputs.
 - **Releases**: the files are those the CI has tested, with provenance and an SBOM attested by GitHub. Check a download with
-  `gh attestation verify <file> --repo StrongeGurke/downdraft` (from the first release after 0.5.0).
+  `gh attestation verify <file> --repo StrongeGurke/downdraft` (from 0.6.0 on).
 - **Browser link**: browsers only let the Downdraft extension start the helper. The helper and the app prove to each other that
   they know a random secret which changes with every start.
 - **Helper programs** have to match a checksum that is built into Downdraft. yt-dlp is the exception after that: it has to follow the

@@ -83,7 +83,7 @@ pub fn watch_clipboard(app: AppHandle) {
             if urls.is_empty() {
                 continue;
             }
-            if app.get_webview_window("main").is_none() && settings.notifications {
+            if !crate::window::has_focus(&app) && settings.notifications {
                 let (title, body) = match settings.language.as_str() {
                     "de" => ("Download-Link kopiert", "Downdraft öffnen, um ihn zu laden."),
                     _ => ("Download link copied", "Open Downdraft to load it."),

@@ -2,7 +2,7 @@
 
 Release notes of each version are in [docs/releases](docs/releases).
 
-## Unreleased
+## 0.6.0
 
 ### Changed
 
@@ -21,7 +21,8 @@ Release notes of each version are in [docs/releases](docs/releases).
 ### Security
 
 - Numbers in torrent files that do not fit 64 bits are refused.
-- The never-used custom request headers are gone; a redirect would have carried them to another host.
+- Custom request headers, which the app never set itself, are no longer sent; a redirect would have carried them to
+  another host.
 - GitHub Actions are pinned to commits, builds carry provenance and SBOM attestations.
 
 ## 0.5.0
