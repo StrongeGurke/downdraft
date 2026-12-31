@@ -624,3 +624,21 @@ mod tests {
         assert_eq!(output_name("movie.mp4.m3u8"), "movie.mp4");
     }
 }
+
+#[cfg(test)]
+mod hostile {
+    use super::*;
+
+    #[test]
+    fn damaged_input_never_panics() {
+        let base = Url::parse("https://x.example/v/index.m3u8").unwrap();
+        for sample in [
+            "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\nlow/index.m3u8\n#EXT-X-MEDIA:TYPE=AUDIO,URI=\"a.m3u8\"\n",
+            "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\",IV=0x1234\n#EXT-X-MAP:URI=\"i.mp4\",BYTERANGE=\"10@0\"\n#EXTINF:6,\n#EXT-X-BYTERANGE:100@10\ns1.ts\n#EXT-X-ENDLIST\n",
+        ] {
+            crate::mangle::mangle(sample.as_bytes(), |x| {
+                let _ = parse(&String::from_utf8_lossy(x), &base);
+            });
+        }
+    }
+}

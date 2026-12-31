@@ -3,6 +3,7 @@
 mod bridge;
 mod commands;
 mod native;
+mod notify;
 mod platform;
 mod player;
 mod updates;
@@ -23,7 +24,6 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Manager, RunEvent, Wry,
 };
-use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 use updates::{After, Updates};
 use window::{show, tell};
@@ -34,6 +34,7 @@ pub struct App {
     pub updates: Updates,
     pub window: Mutex<window::Window>,
     pub playing: player::Slot,
+    pub arrivals: notify::Gathered,
     /// The program is ending, so no new window may open.
     pub quitting: AtomicBool,
     bridge: Mutex<Option<JoinHandle<()>>>,
@@ -53,6 +54,11 @@ pub fn quit_with(app: &AppHandle, after: After) {
     tauri::async_runtime::spawn(async move {
         window::close(&app).await;
         let state = app.state::<App>();
+        // What still waits for an answer stays in the list instead of getting lost.
+        let waiting = window::take_offers(&app);
+        if !waiting.is_empty() {
+            let _ = state.engine.add(waiting, false);
+        }
         let _ = state.engine.shutdown().await;
         let _ = std::fs::remove_file(bridge::address_file(&state.data));
         updates::install(&app, after).await;
@@ -83,12 +89,26 @@ pub fn offer(app: &AppHandle, downloads: Vec<NewDownload>, caught: bool) -> bool
         BrowserRule::Default => settings.confirm_browser,
     };
     let offers = downloads.clone();
-    // Whatever cannot simply be started needs a decision, too.
-    if ask || engine.add(downloads, true).is_err() {
-        show(app);
-        tell(app, Line::Offer(offers));
-    } else {
-        window::update(app, Line::Added);
+    let private = settings.privacy.private_notifications;
+    let added = if ask { None } else { engine.add(downloads, true).ok() };
+    match added {
+        Some(ids) => {
+            let names = ids.iter().filter_map(|&id| engine.item(id).ok()).map(|i| notify::public_name(&i, private)).collect();
+            notify::arrived(app, notify::Arrival::Started, names);
+        }
+        // Whatever cannot simply be started needs a decision. The window does
+        // not open by itself for that, it is asked for once it is there.
+        None => {
+            let names = offers
+                .iter()
+                .map(|d| {
+                    let name = d.file_name.clone().or_else(|| d.url.starts_with("http").then(|| text::last(&d.url).to_owned()));
+                    name.filter(|_| !private && !d.incognito)
+                })
+                .collect();
+            tell(app, Line::Offer(offers));
+            notify::arrived(app, notify::Arrival::Waiting, names);
+        }
     }
     true
 }
@@ -177,12 +197,11 @@ fn finished(app: &AppHandle, engine: &Engine, id: u64, ok: bool) {
     if !settings.notifications || window::has_focus(app) {
         return;
     }
-    let mut n = app.notification().builder().title(text::t(if ok { "nDone" } else { "nFailed" }));
-    if !settings.privacy.private_notifications && !item.incognito {
+    let body = notify::public_name(&item, settings.privacy.private_notifications).map(|name| {
         let reason = item.error.filter(|_| !ok).map(|e| text::failure(&e.code, &e.message));
-        n = n.body([Some(item.file_name), reason].into_iter().flatten().collect::<Vec<_>>().join("\n"));
-    }
-    let _ = n.show();
+        [Some(name), reason].into_iter().flatten().collect::<Vec<_>>().join("\n")
+    });
+    notify::show(app, text::t(if ok { "nDone" } else { "nFailed" }), body.as_deref(), false);
 }
 
 const TRAY: &str = "main";
@@ -256,6 +275,7 @@ fn setup(app: &AppHandle, data: PathBuf) -> Result<(), Box<dyn std::error::Error
         updates: Updates::default(),
         window: Mutex::default(),
         playing: Mutex::default(),
+        arrivals: Default::default(),
         quitting: AtomicBool::new(false),
         bridge: Mutex::default(),
     });
@@ -286,7 +306,6 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, args, _| started(app, &args)))
         .plugin(tauri_plugin_autostart::init(Default::default(), Some(vec!["--hidden"])))
         .plugin(tauri_plugin_clipboard_manager::init())
-        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| setup(app.handle(), data))

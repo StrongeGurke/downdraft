@@ -25,6 +25,7 @@
     ; What the app has registered while it was running.
     DeleteRegKey HKCU "Software\Mozilla\NativeMessagingHosts\io.github.strongegurke.downdraft"
     DeleteRegKey HKCU "Software\Google\Chrome\NativeMessagingHosts\io.github.strongegurke.downdraft"
+    DeleteRegKey HKCU "Software\Classes\AppUserModelId\io.github.strongegurke.downdraft"
     DeleteRegKey HKCU "Software\Classes\Downdraft.File"
     DeleteRegKey HKCU "Software\Classes\Downdraft.Magnet"
     DeleteRegValue HKCU "Software\RegisteredApplications" "Downdraft"

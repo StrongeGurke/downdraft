@@ -152,6 +152,8 @@ pub enum CacheState {
 pub struct Availability {
     pub account: String,
     pub state: CacheState,
+    /// Why the service could not be asked.
+    pub problem: Option<crate::Failure>,
 }
 
 /// Stands for the first account, in the user's order, that has it cached.

@@ -304,8 +304,8 @@ pub enum Line {
     /// Downloads from outside that need a decision.
     Offer(Vec<NewDownload>),
     Clipboard(Vec<String>),
-    /// A download from outside has been started.
-    Added,
+    /// Downloads from outside have been started, said in one sentence.
+    Added(String),
     Update(UpdateState),
     /// Come to the front.
     Show,

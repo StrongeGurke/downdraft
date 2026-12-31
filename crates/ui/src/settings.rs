@@ -16,21 +16,144 @@ use downdraft_engine::*;
 use eframe::egui::{self, pos2, vec2, Align, Rect, Sense, Stroke, Ui};
 use std::time::{Duration, Instant};
 
-const PAGES: [(&str, &str, f32); 14] = [
-    ("general", "settings", 285.0),
-    ("look", "palette", 350.0),
-    ("transfers", "gauge", 155.0),
-    ("focusPage", "timer", 325.0),
-    ("videos", "clapperboard", 20.0),
-    ("types", "file", 65.0),
-    ("privacy", "shield-check", 195.0),
-    ("network", "globe", 245.0),
-    ("p2p", "magnet", 155.0),
-    ("indexers", "search", 300.0),
-    ("clouds", "cloud", 230.0),
-    ("storage", "hard-drive", 85.0),
-    ("browser", "puzzle", 45.0),
-    ("about", "info", 265.0),
+struct Page {
+    id: &'static str,
+    /// Key of the name.
+    name: &'static str,
+    symbol: &'static str,
+    hue: f32,
+    /// Heading of the group that starts here.
+    group: Option<&'static str>,
+    /// Keys of the settings on it, for the search.
+    settings: &'static [&'static str],
+}
+
+const fn page_of(
+    id: &'static str,
+    name: &'static str,
+    symbol: &'static str,
+    hue: f32,
+    settings: &'static [&'static str],
+) -> Page {
+    Page { id, name, symbol, hue, group: None, settings }
+}
+
+const fn starts(group: &'static str, page: Page) -> Page {
+    Page { group: Some(group), ..page }
+}
+
+/// Everyday choices first, the specialised ones below.
+const PAGES: [Page; 12] = [
+    page_of(
+        "general",
+        "general",
+        "settings",
+        285.0,
+        &[
+            "downloadDir",
+            "categoryDirs",
+            "language",
+            "clipboard",
+            "notifications",
+            "notifyAdded",
+            "tray",
+            "autostart",
+            "autoUpdate",
+            "keepHistory",
+            "backupTitle",
+            "setupAgain",
+        ],
+    ),
+    page_of("look", "look", "palette", 350.0, &["theme", "compactList", "accent", "serifText", "islandMoves", "logosTitle"]),
+    page_of("browser", "browser", "puzzle", 45.0, &["integration", "confirmBrowser", "extFirefox", "extChrome"]),
+    page_of(
+        "transfers",
+        "pageTransfers",
+        "gauge",
+        155.0,
+        &[
+            "autoConnections",
+            "maxConnections",
+            "maxActive",
+            "retries",
+            "connectionsPer",
+            "limit",
+            "limitValue",
+            "userAgent",
+            "recordHours",
+            "hostRules",
+            "learnHosts",
+            "focusMode",
+            "focusFullscreen",
+            "focusBattery",
+            "focusMetered",
+            "focusPrograms",
+            "focusHold",
+            "focusLimit",
+            "focusActive",
+            "profiles",
+        ],
+    ),
+    starts(
+        "grpPrivacy",
+        page_of(
+            "privacy",
+            "privacy",
+            "shield-check",
+            195.0,
+            &[
+                "scanTitle",
+                "scanWhat",
+                "vtKey",
+                "warnRisky",
+                "httpsOnly",
+                "stripTracking",
+                "sendReferrer",
+                "privateNotifications",
+                "clearOnExit",
+                "historyDays",
+                "logosTitle",
+                "flags",
+            ],
+        ),
+    ),
+    page_of(
+        "network",
+        "network",
+        "globe",
+        245.0,
+        &["routeGeneral", "routeP2p", "diagnose", "vpnAdapter", "proxyUrl", "systemProxy", "route_tor"],
+    ),
+    starts(
+        "grpSources",
+        page_of("clouds", "pageClouds", "cloud", 230.0, &["cachedOnly", "cloudFirst", "addAccount", "addStorage"]),
+    ),
+    page_of(
+        "p2p",
+        "p2p",
+        "magnet",
+        155.0,
+        &[
+            "dht",
+            "giveBack",
+            "flags",
+            "uploadLimit",
+            "peers",
+            "defaultApp",
+            "trackersGlobal",
+            "seedTitle",
+            "maxSeeding",
+            "usenet",
+            "repair",
+            "extract",
+            "cleanup",
+            "addServer",
+        ],
+    ),
+    page_of("indexers", "indexers", "search", 300.0, &["indexers"]),
+    starts("grpFiles", page_of("videos", "videos", "clapperboard", 20.0, &["quality", "format", "metadata", "updateYtdlp"])),
+    page_of("types", "types", "file", 65.0, &["unpackLimit", "unpackFiles", "newType"]),
+    starts("", page_of("about", "about", "info", 265.0, &["checkNow"])),
 ];
 const REPO: &str = "https://github.com/StrongeGurke/downdraft";
 
@@ -50,6 +173,8 @@ struct Code {
 #[derive(Default)]
 pub struct State {
     page: usize,
+    /// What is searched for.
+    query: String,
     step: usize,
     code: Option<Code>,
     interfaces: Option<Vec<net::Interface>>,
@@ -64,7 +189,107 @@ pub struct State {
 
 impl State {
     pub fn at(page: &str) -> Self {
-        Self { page: PAGES.iter().position(|p| p.0 == page).unwrap_or(0), ..Self::default() }
+        // Pages that have moved into others.
+        let id = match page {
+            "focusPage" => "transfers",
+            "storage" => "clouds",
+            other => other,
+        };
+        Self { page: PAGES.iter().position(|p| p.id == id).unwrap_or(0), ..Self::default() }
+    }
+}
+
+/// The settings whose name or explanation contains every word, as page and key.
+fn matches(query: &str) -> Vec<(usize, &'static str)> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    let mut found = Vec::new();
+    for (n, page) in PAGES.iter().enumerate() {
+        for &key in page.settings {
+            let hint = format!("{key}Hint");
+            let hint = if crate::text::has(&hint) { t(&hint) } else { "" };
+            let all = format!("{} {} {hint}", t(page.name), t(key)).to_lowercase();
+            // Some settings are shown on two pages; once is enough.
+            let seen = found.iter().any(|&(_, k)| k == key);
+            if !seen && !words.is_empty() && words.iter().all(|w| all.contains(w)) {
+                found.push((n, key));
+            }
+        }
+    }
+    found
+}
+
+fn sidebar(ui: &mut Ui, th: &Theme, s: &mut State, side: Rect) {
+    let search = Rect::from_min_size(side.min + vec2(10.0, 2.0), vec2(194.0, 34.0));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(search), |ui| widgets::input(ui, &mut s.query, t("findSetting")));
+    let list = Rect::from_min_max(pos2(side.left(), search.bottom() + 8.0), side.max);
+    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(list).layout(egui::Layout::top_down(Align::Min)));
+    egui::ScrollArea::vertical().id_salt("pages").auto_shrink([false, false]).show(&mut ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        for (n, page) in PAGES.iter().enumerate() {
+            match page.group {
+                Some("") => ui.add_space(8.0),
+                Some(group) => {
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(20.0);
+                        ui.label(egui::RichText::new(t(group)).font(crate::theme::regular(12.5)).color(th.dim));
+                    });
+                }
+                None => {}
+            }
+            let (row, _) = ui.allocate_exact_size(vec2(204.0, 29.0), Sense::hover());
+            let r = row.with_min_x(row.left() + 10.0);
+            let b = ui.interact(r, egui::Id::unique(("page", n)), Sense::click());
+            let on = s.page == n && s.query.is_empty();
+            b.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, on, t(page.name)));
+            widgets::focus(ui, th, &b, 8.0);
+            if b.has_focus() {
+                ui.scroll_to_rect(r, None);
+            }
+            if on || b.hovered() {
+                ui.painter().rect_filled(r, 8.0, if on { th.soft } else { th.hover });
+            }
+            art::put(ui, page.symbol, pos2(r.left() + 19.0, r.center().y), 18.0, th.tint(page.hue));
+            let font = if on { bold(14.5) } else { crate::theme::regular(14.5) };
+            let color = if on { th.text } else { th.dim };
+            widgets::paint_line(ui, r.with_min_x(r.left() + 38.0), Align::Min, t(page.name), font, color);
+            if b.clicked() {
+                s.page = n;
+                s.query.clear();
+                widgets::seek(ui.ctx(), None);
+            }
+        }
+    });
+}
+
+/// What the search has found. A click leads to the setting.
+fn results(ui: &mut Ui, th: &Theme, s: &mut State) {
+    let found = matches(&s.query);
+    if found.is_empty() {
+        hint(ui, th, t("findNothing"));
+    }
+    for (n, key) in found {
+        let (r, b) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
+        b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t(key)));
+        widgets::focus(ui, th, &b, 8.0);
+        if b.hovered() {
+            ui.painter().rect_filled(r, 8.0, th.hover);
+        }
+        let left = r.shrink2(vec2(10.0, 0.0));
+        widgets::paint_line(ui, left.with_max_x(r.right() - 160.0), Align::Min, t(key), crate::theme::regular(14.5), th.text);
+        widgets::paint_line(
+            ui,
+            left.with_min_x(r.right() - 150.0),
+            Align::Max,
+            t(PAGES[n].name),
+            crate::theme::regular(13.0),
+            th.dim,
+        );
+        if b.clicked() {
+            s.page = n;
+            s.query.clear();
+            widgets::seek(ui.ctx(), Some(t(key)));
+        }
     }
 }
 
@@ -75,29 +300,18 @@ pub fn show(app: &mut App, ctx: &egui::Context, s: &mut State) {
         let height = (ui.ctx().content_rect().height() - 190.0).min(560.0);
         let (full, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
         let (side, main) = full.split_left_right_at_x(full.left() + 214.0);
-        let each = ((height - 4.0) / PAGES.len() as f32).min(38.0);
-        for (n, (id, symbol, hue)) in PAGES.iter().enumerate() {
-            let r = Rect::from_min_size(side.min + vec2(10.0, 2.0 + each * n as f32), vec2(194.0, each - 2.0));
-            let b = ui.interact(r, egui::Id::unique(("page", n)), Sense::click());
-            b.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, s.page == n, t(id)));
-            widgets::focus(ui, &th, &b, 8.0);
-            let on = s.page == n;
-            if on || b.hovered() {
-                ui.painter().rect_filled(r, 8.0, if on { th.soft } else { th.hover });
-            }
-            art::put(ui, symbol, pos2(r.left() + 19.0, r.center().y), 18.0, th.tint(*hue));
-            let font = if on { bold(14.5) } else { crate::theme::regular(14.5) };
-            widgets::paint_line(ui, r.with_min_x(r.left() + 38.0), Align::Min, t(id), font, if on { th.text } else { th.dim });
-            if b.clicked() {
-                s.page = n;
-            }
-        }
+        sidebar(ui, &th, s, side);
         let mut ui = ui
             .new_child(egui::UiBuilder::new().max_rect(main.shrink2(vec2(6.0, 0.0))).layout(egui::Layout::top_down(Align::Min)));
-        egui::ScrollArea::vertical().id_salt(("settings", s.page)).auto_shrink([false, false]).show(&mut ui, |ui| {
+        let searching = !s.query.trim().is_empty();
+        egui::ScrollArea::vertical().id_salt(("settings", s.page, searching)).auto_shrink([false, false]).show(&mut ui, |ui| {
             egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 16, top: 4, bottom: 20 }).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = vec2(8.0, 12.0);
-                page(app, ui, s, PAGES[s.page].0);
+                if searching {
+                    results(ui, &th, s);
+                } else {
+                    page(app, ui, s, PAGES[s.page].id);
+                }
             });
         });
     });
@@ -116,16 +330,22 @@ fn page(app: &mut App, ui: &mut Ui, s: &mut State, id: &str) {
     match id {
         "general" => general(app, ui),
         "look" => look(app, ui),
-        "transfers" => transfers(app, ui, s),
-        "focusPage" => focus(app, ui, s),
+        "transfers" => {
+            transfers(app, ui, s);
+            title(ui, t("focusPage"));
+            focus(app, ui, s);
+        }
         "videos" => videos(app, ui),
         "types" => types(app, ui, s),
         "privacy" => privacy(app, ui, s),
         "network" => network(app, ui, s),
         "p2p" => p2p(app, ui, s),
         "indexers" => indexers(app, ui, s),
-        "clouds" => clouds(app, ui, s),
-        "storage" => storage(app, ui, s),
+        "clouds" => {
+            clouds(app, ui, s);
+            title(ui, t("storage"));
+            storage(app, ui, s);
+        }
         "browser" => browser(app, ui),
         _ => about(app, ui),
     }
@@ -479,6 +699,9 @@ fn general(app: &mut App, ui: &mut Ui) {
     language(app, ui);
     switch(app, ui, t("clipboard"), "", |s| &mut s.watch_clipboard);
     switch(app, ui, t("notifications"), "", |s| &mut s.notifications);
+    if app.settings.notifications {
+        switch(app, ui, t("notifyAdded"), "", |s| &mut s.notify_added);
+    }
     switch(app, ui, t("tray"), t("trayHint"), |s| &mut s.close_to_tray);
     switch(app, ui, t("autostart"), "", |s| &mut s.autostart);
     switch(app, ui, t("autoUpdate"), t("autoUpdateHint"), |s| &mut s.auto_update);
@@ -493,6 +716,7 @@ fn look(app: &mut App, ui: &mut Ui) {
     let th = app.th;
     theme_choice(app, ui);
     accents(app, ui);
+    switch(app, ui, t("serifText"), t("serifTextHint"), |s| &mut s.serif_text);
     let mut on = app.settings.effects != "off";
     if toggle(ui, &th, &mut on, t("islandMoves"), t("effectsHint")) {
         app.change(|s| s.effects = if on { "full" } else { "off" }.into());
@@ -512,6 +736,7 @@ fn transfers(app: &mut App, ui: &mut Ui, state: &mut State) {
         let n = app.settings.max_connections.into();
         amount(app, ui, t("maxConnections"), n, 1..=32, |s, n| s.max_connections = n as u32);
     }
+    switch(app, ui, t("limit"), "", |s| &mut s.limit_enabled);
     let s = app.settings.clone();
     let c = std::cell::RefCell::new(&mut *app);
     halves(
@@ -525,7 +750,6 @@ fn transfers(app: &mut App, ui: &mut Ui, state: &mut State) {
             amount(&mut c.borrow_mut(), ui, t("limitValue"), s.speed_limit >> 20, 1..=100_000, |s, n| s.speed_limit = n << 20);
         },
     );
-    switch(app, ui, t("limit"), "", |s| &mut s.limit_enabled);
     let th = app.th;
     if let Some(v) = field(ui, &th, t("userAgent"), |ui| setting(ui, "agent", &s.user_agent, "")) {
         app.change(|s| s.user_agent = v);
@@ -617,6 +841,11 @@ fn focus(app: &mut App, ui: &mut Ui, s: &mut State) {
     switch(app, ui, t("focusFullscreen"), "", |s| &mut s.focus.fullscreen);
     switch(app, ui, t("focusBattery"), "", |s| &mut s.focus.battery);
     switch(app, ui, t("focusMetered"), "", |s| &mut s.focus.metered);
+    let listed = app.settings.focus.programs.join(", ");
+    if let Some(v) = field(ui, &th, t("focusPrograms"), |ui| setting(ui, "focus-programs", &listed, "game.exe, obs64.exe")) {
+        let programs = v.split([',', ';']).map(|p| p.trim().to_owned()).filter(|p| !p.is_empty()).collect();
+        app.change(|s| s.focus.programs = programs);
+    }
     switch(app, ui, t("focusHold"), "", |s| &mut s.focus.hold_low);
     let f = app.settings.focus.clone();
     amount(app, ui, t("focusLimit"), f.speed_limit / 1024, 0..=10_000_000, |s, n| s.focus.speed_limit = n * 1024);
@@ -1024,6 +1253,9 @@ fn report(r: &RouteReport) -> String {
     if crate::text::has(&key) {
         let servers = if r.dns_servers.is_empty() { String::new() } else { format!(" ({})", r.dns_servers.join(", ")) };
         lines.push(tf("routeDns", &[&format!("{}{servers}", t(&key))]));
+    }
+    if r.dns == "vpn" {
+        lines.push(t("vpnIpv4").into());
     }
     if !r.exit.is_empty() {
         lines.push(tf("routeExit", &[&r.exit]));
@@ -1741,5 +1973,27 @@ pub fn setup(app: &mut App, ctx: &egui::Context, s: &mut State) {
             app.change(|s| s.welcomed = true);
             app.close();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_setting_can_be_found() {
+        for page in &PAGES {
+            assert!(crate::text::has(page.name), "{}", page.name);
+            assert!(page.group.is_none_or(|g| g.is_empty() || crate::text::has(g)));
+            for key in page.settings {
+                assert!(crate::text::has(key), "{key}");
+            }
+        }
+        crate::text::set_language("en");
+        let pages = |q: &str| matches(q).iter().map(|&(n, _)| PAGES[n].id).collect::<Vec<_>>();
+        assert!(pages("proxy").contains(&"network"));
+        assert!(pages("NOTIFICATIONS file names").contains(&"privacy"));
+        assert!(pages("  ").is_empty() && pages("qqqq").is_empty());
+        assert_eq!(PAGES[State::at("storage").page].id, "clouds");
     }
 }

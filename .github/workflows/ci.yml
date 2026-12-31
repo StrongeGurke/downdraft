@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
       - run: for f in extension/*.js player/player.js scripts/*.mjs; do node --check "$f"; done
       - run: node --test scripts/test-rules.mjs
@@ -26,7 +26,7 @@ jobs:
       - run: npx --yes web-ext@10.10.0 lint --self-hosted -s dist-extension/firefox
       - run: npm audit --package-lock-only
       - run: cargo fmt --all --check
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@2e53f2042a857e0917426871cbe3f2a9280eba17 # v2.91.14
         with: { tool: "cargo-deny" }
       - run: cargo deny --locked check
 
@@ -34,18 +34,18 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   test:
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --workspace --locked
 
   # Tests that load real helper programs or set off the virus scanner.
@@ -53,20 +53,30 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test -p downdraft-engine --locked -- --ignored --nocapture
 
   # Builds what users get, installs it, uses it from Firefox and Chrome and removes it
   # again. A release publishes exactly this file, see release.yml.
   app:
     runs-on: windows-latest
-    timeout-minutes: 50
+    # A signature from SignPath has to be approved by hand.
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+      # For the attestations, which say which commit and run made a file.
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    env:
+      SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: npm ci
       - run: npm run tauri build -- --config scripts/unsigned.json
       - run: node scripts/pack-extension.mjs
@@ -78,5 +88,50 @@ jobs:
           mkdir out
           cp target/release/bundle/nsis/*-setup.exe out/setup.exe
           cp target/release/downdraft.exe out/portable.exe
-      - uses: actions/upload-artifact@v7
+      - uses: taiki-e/install-action@2e53f2042a857e0917426871cbe3f2a9280eba17 # v2.91.14
+        with: { tool: "cargo-cyclonedx" }
+      - name: List what is inside
+        shell: bash
+        run: |
+          cargo cyclonedx --manifest-path src-tauri/Cargo.toml --format json --all --target x86_64-pc-windows-msvc
+          cp src-tauri/downdraft.cdx.json out/sbom.cdx.json
+      # Authenticode signing, off until the project has been accepted, see docs/SIGNING.md.
+      # Only for a version that has not been released yet.
+      - name: Look for a version to sign
+        id: sign
+        if: github.event_name == 'push' && env.SIGNPATH_ORGANIZATION_ID != ''
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          gh release view "v$version" > /dev/null 2>&1 || echo "new=1" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: unsigned
+        if: steps.sign.outputs.new
+        with: { name: unsigned, path: "out/*.exe", retention-days: 1 }
+      - uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
+        if: steps.sign.outputs.new
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ env.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: downdraft
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: out
+      - name: Check the signatures
+        if: steps.sign.outputs.new
+        shell: pwsh
+        run: |
+          foreach ($file in Get-Item out/*.exe) {
+            $status = (Get-AuthenticodeSignature $file).Status
+            if ($status -ne "Valid") { throw "$($file.Name): $status" }
+          }
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        if: github.event_name == 'push'
+        with: { subject-path: "out/*.exe" }
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        if: github.event_name == 'push'
+        with: { subject-path: "out/*.exe", sbom-path: out/sbom.cdx.json }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: app, path: out, retention-days: 14 }

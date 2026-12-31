@@ -106,3 +106,16 @@ mod tests {
         assert!(parse(b"=ybegin line=1 size=1 name=x\r\n=ypart begin=0 end=9\r\na\r\n=yend size=1\r\n.\r\n").is_none());
     }
 }
+
+#[cfg(test)]
+mod hostile {
+    use super::*;
+
+    #[test]
+    fn damaged_input_never_panics() {
+        let sample = b"=ybegin part=1 total=2 line=128 size=10 name=a.bin\r\n=ypart begin=1 end=5\r\nabcde\r\n=yend size=5 part=1 pcrc32=00000000\r\n";
+        crate::mangle::mangle(sample, |x| {
+            let _ = parse(x);
+        });
+    }
+}

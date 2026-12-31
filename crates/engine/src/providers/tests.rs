@@ -497,7 +497,10 @@ async fn cached_only_refuses_services_that_cannot_say() {
         assert_eq!(items.iter().find(|x| x.id == id).unwrap().error.as_ref().unwrap().code, "cacheUnknown");
     }
     assert!(log.lock().unwrap().is_empty());
-    assert_eq!(e.availability(MAGNET, None).await.unwrap(), [Availability { account: "t".into(), state: CacheState::Unknown }]);
+    assert_eq!(
+        e.availability(MAGNET, None).await.unwrap(),
+        [Availability { account: "t".into(), state: CacheState::Unknown, ..Default::default() }]
+    );
 }
 
 #[tokio::test]

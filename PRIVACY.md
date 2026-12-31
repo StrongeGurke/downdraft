@@ -41,6 +41,13 @@ settings of its own.
 If you choose a protected connection (VPN, proxy or Tor) and it is not available, downloads wait. They never fall back to the
 direct connection.
 
+## Notifications and the program in front
+
+Windows notifications about downloads stay in the Windows notification centre until you clear them. Private downloads are never
+named in them, and "Hide file names in notifications" leaves out every name. If you list programs for the focus mode, Downdraft
+looks every few seconds at the file name of the program in front, only while there is something to download. The name is not
+stored or sent anywhere. Without such a list no program names are read.
+
 ## Search
 
 Downdraft comes without any source. A search goes to the sources you have added and to nobody else. Sources on this PC or in your home

@@ -52,6 +52,7 @@ browser_ignore	Leave to the browser	Dem Browser überlassen
 browser_start	Start at once	Sofort starten
 browserRule	From the browser	Aus dem Browser
 cachedAt	Ready at {0} at once	Bei {0} sofort bereit
+cachedOnlyNone	No service is known to have it ready, so nothing will be started.	Kein Dienst hat es nachweislich bereit, deshalb wird nichts gestartet.
 cancel	Cancel	Abbrechen
 cannotPlay	This format cannot be played here. Another player such as VLC or mpv can do it.	Dieses Format lässt sich hier nicht abspielen. Ein anderer Player wie VLC oder mpv kann es.
 categoryDirs	Sort files into folders by type	Dateien nach Typ in Ordner sortieren
@@ -90,7 +91,7 @@ componentBody	It is downloaded from its publisher and checked against a fixed ch
 componentBy	From {0}, {1}, {2}	Von {0}, {1}, {2}
 componentTitle	One more program is needed	Es wird noch ein Programm gebraucht
 confirmBrowser	Ask before starting downloads from the browser	Vor Downloads aus dem Browser nachfragen
-confirmBrowserHint	Otherwise downloads start at once.	Sonst starten Downloads sofort.
+confirmBrowserHint	Downloads wait until you have agreed. Otherwise they start at once in the background.	Downloads warten auf deine Zustimmung. Sonst starten sie sofort im Hintergrund.
 connecting	Connecting	Verbinde
 connections	Connections	Verbindungen
 connectionsNow	Connections and their ranges	Verbindungen und ihre Bereiche
@@ -191,10 +192,13 @@ failed	Failed	Fehlgeschlagen
 feeds	Feeds	Feeds
 feedsHint	The service checks these addresses and loads new entries by itself. TorBox offers this with its Pro plan.	Der Dienst prüft diese Adressen und lädt neue Einträge von selbst. Bei TorBox gehört das zum Pro-Tarif.
 fileName	File name	Dateiname
+findNothing	No setting matches.	Keine Einstellung passt.
+findSetting	Search settings	Einstellungen suchen
 findVideo	Look for a video	Nach einem Video suchen
 finishedAt	Finished	Abgeschlossen
 flags	Show countries of peers	Länder der Teilnehmer zeigen
 flagsHint	Looked up in a table inside of Downdraft. No address is sent anywhere.	Wird in einer Tabelle in Downdraft nachgeschlagen. Keine Adresse wird irgendwohin gesendet.
+focusPrograms	Also while one of these programs is in front	Auch während eines dieser Programme im Vordergrund ist
 folder	Folder	Ordner
 font	Fonts	Schriften
 format	Format	Format
@@ -204,6 +208,9 @@ general	General	Allgemein
 getKey	Get key	Schlüssel holen
 giveBack	Share while downloading	Beim Laden teilen
 giveBackHint	Many torrents are faster this way.	Viele Torrents sind so schneller.
+grpFiles	Files and videos	Dateien und Videos
+grpPrivacy	Privacy and network	Datenschutz und Netz
+grpSources	Cloud and sources	Cloud und Quellen
 hash	Info hash	Info-Hash
 historyDays	Remove finished downloads from the list after days (0 = never)	Fertige Downloads aus der Liste entfernen nach Tagen (0 = nie)
 hls	Video stream	Videostream
@@ -277,11 +284,16 @@ noPeers	Nobody is connected right now. It is a lonely draft.	Gerade ist niemand 
 noResume	The server does not support resuming.	Der Server unterstützt kein Fortsetzen.
 noTelemetry	Downdraft collects no usage data. Passwords and keys are encrypted with your Windows account.	Downdraft sammelt keine Nutzungsdaten. Passwörter und Schlüssel sind mit deinem Windows-Konto verschlüsselt.
 notifications	Notify when a download ends	Benachrichtigen, wenn ein Download endet
+notifyAdded	Also when a download starts in the background	Auch wenn ein Download im Hintergrund startet
 now	Do it now	Sofort ausführen
 nowhere	Nowhere	Nirgendwohin
 nResults	{0} results	{0} Treffer
 nSeeding	{0} shared	{0} werden geteilt
+nStarted	Download started	Download gestartet
+nStartedMany	{0} downloads started	{0} Downloads gestartet
 nVideos	{0} videos	{0} Videos
+nWaiting	A download is waiting for your OK	Ein Download wartet auf dein OK
+nWaitingMany	{0} downloads are waiting for your OK	{0} Downloads warten auf dein OK
 offline	offline	offline
 onlyCloud	Only to {0}	Nur zu {0}
 open	Open file	Datei öffnen
@@ -295,7 +307,9 @@ otherPlayer	Open in another player	In anderem Player öffnen
 overhead	Received twice or wasted	Doppelt oder umsonst geladen
 ownDir	Always use this folder	Immer diesen Ordner verwenden
 p2p	Torrent & Usenet	Torrent & Usenet
+pageClouds	Cloud and storage	Cloud und Speicher
 pageHint	Downdraft can load the video on this page. It needs these programs for that.	Downdraft kann das Video auf dieser Seite laden. Dafür braucht es diese Programme.
+pageTransfers	Speed and focus	Tempo und Fokus
 parallel	Simultaneous downloads	Gleichzeitige Downloads
 password	Password	Passwort
 passwordBody	For protected archives the password is enough.	Bei geschützten Archiven genügt das Passwort.
@@ -416,6 +430,8 @@ seedTitle	Sharing finished torrents	Fertige Torrents teilen
 sendReferrer	Tell servers which page a link came from	Servern die Herkunftsseite mitteilen
 sendReferrerHint	Some servers refuse downloads without it.	Manche Server verweigern Downloads sonst.
 sent	Sent	Gesendet
+serifText	Serif text	Serifenschrift
+serifTextHint	The bookish look of earlier versions. Segoe UI is sharper on most screens.	Die buchartige Schrift früherer Versionen. Segoe UI ist auf den meisten Bildschirmen schärfer.
 server	Server	Server
 serverSoftware	Server software	Serversoftware
 settings	Settings	Einstellungen
@@ -519,6 +535,7 @@ videosHint	Paste the address of a page, and Downdraft loads its video or music w
 vpnAdapter	VPN adapter	VPN-Adapter
 vpnAuto	Detect automatically	Automatisch erkennen
 vpnHint	Your VPN app has to be connected. Downdraft only uses its adapter and stops when it disappears.	Deine VPN-App muss verbunden sein. Downdraft nutzt nur deren Adapter und stoppt, sobald er verschwindet.
+vpnIpv4	Only IPv4 is used over the VPN. Servers with IPv6 alone cannot be reached.	Über das VPN wird nur IPv4 genutzt. Server, die nur IPv6 haben, sind nicht erreichbar.
 vt_lookup	By checksum only	Nur per Prüfsumme
 vt_off	Never	Nie
 vt_upload	Also upload unknown files	Unbekannte Dateien auch hochladen
@@ -624,7 +641,7 @@ autoAccount	Best available	Bester verfügbarer
 checkCache	Ask services whether they have it	Bei den Diensten nachfragen
 cache_cached	available at once	sofort verfügbar
 cache_missing	not in the cache	nicht im Cache
-cache_unknown	unknown	unbekannt
+cache_unknown	cannot tell in advance	kann es vorab nicht sagen
 keepHistory	Keep a history of finished downloads	Verlauf abgeschlossener Downloads führen
 keepHistoryHint	Stays on this computer. Private downloads are never in it.	Bleibt auf diesem Computer. Private Downloads stehen nie darin.
 backupTitle	Backup	Sicherung

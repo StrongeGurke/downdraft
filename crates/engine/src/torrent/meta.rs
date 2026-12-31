@@ -33,6 +33,9 @@ pub struct Torrent {
 impl Torrent {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let bad = || Error::Invalid("this is not a valid torrent file");
+        if !numbers_fit(bytes) {
+            return Err(bad());
+        }
         let meta: TorrentMetaV1Borrowed = torrent_from_bytes(bytes).map_err(|_| bad())?;
         let info = meta.info.raw_bytes.as_ref().to_vec();
         let hash = meta.info_hash.as_string();
@@ -88,6 +91,26 @@ impl Torrent {
         out.push(b'e');
         Ok(out)
     }
+}
+
+/// Whether every number in the bencoded data fits 64 bits. The decoder does not
+/// check that and silently wraps around.
+fn numbers_fit(mut b: &[u8]) -> bool {
+    let until = |b: &[u8], end: u8| b.iter().take(22).position(|&c| c == end);
+    let number = |b: &[u8]| std::str::from_utf8(b).ok()?.parse::<i64>().ok();
+    while let Some(&first) = b.first() {
+        let skip = match first {
+            b'd' | b'l' | b'e' => Some(1),
+            b'i' => until(b, b'e').and_then(|end| number(&b[1..end]).map(|_| end + 1)),
+            b'0'..=b'9' => until(b, b':').and_then(|end| usize::try_from(number(&b[..end])?).ok()?.checked_add(end + 1)),
+            _ => None,
+        };
+        match skip.and_then(|n| b.get(n..)) {
+            Some(rest) => b = rest,
+            None => return false,
+        }
+    }
+    true
 }
 
 pub fn magnet(link: &str) -> Result<Magnet> {
@@ -193,5 +216,19 @@ pub mod tests {
         let only = rebuild_magnet(&m, &["https://u.example/a?x=1&y".into()]);
         assert_eq!(magnet(&only).unwrap().trackers, ["https://u.example/a?x=1&y"]);
         assert!(magnet("magnet:?dn=x").is_err() && magnet("https://x.example").is_err());
+    }
+}
+
+#[cfg(test)]
+mod hostile {
+    use super::*;
+
+    #[test]
+    fn damaged_input_never_panics() {
+        let sample = b"d8:announce20:http://t.example/ann4:infod6:lengthi5e4:name5:a.bin12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee";
+        crate::mangle::mangle(sample, |x| {
+            let _ = Torrent::parse(x);
+            let _ = inspect(x);
+        });
     }
 }
