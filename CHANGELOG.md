@@ -2,6 +2,28 @@
 
 Release notes of each version are in [docs/releases](docs/releases).
 
+## Unreleased
+
+### Changed
+
+- Downloads from the browser, the command line and other programs start in the background. A notification says so, and a click
+  on it opens Downdraft; several at once are announced together. "Ask before starting downloads from the browser" is now off,
+  also for existing installations that had the old default. When it is on, the question waits instead of opening the window.
+- Text is drawn on whole pixels in Segoe UI, which is much sharper at 100 % scaling. Headings keep the serif face, and
+  "Serif text" under Appearance brings it back everywhere.
+- Settings are grouped, can be searched, and focus mode and storage targets have moved to the speed and cloud pages.
+- The add dialog says why a service could not be asked about its cache, and warns before a start that cached-only will refuse.
+
+### Added
+
+- Focus mode can turn itself on while a program of your choice is in front.
+
+### Security
+
+- Numbers in torrent files that do not fit 64 bits are refused.
+- The never-used custom request headers are gone; a redirect would have carried them to another host.
+- GitHub Actions are pinned to commits, builds carry provenance and SBOM attestations.
+
 ## 0.5.0
 
 ### Added
