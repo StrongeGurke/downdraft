@@ -421,6 +421,8 @@ seedTitle	Sharing finished torrents	Fertige Torrents teilen
 sendReferrer	Tell servers which page a link came from	Servern die Herkunftsseite mitteilen
 sendReferrerHint	Some servers refuse downloads without it.	Manche Server verweigern Downloads sonst.
 sent	Sent	Gesendet
+serifText	Serif text	Serifenschrift
+serifTextHint	The bookish look of earlier versions. Segoe UI is sharper on most screens.	Die buchartige Schrift früherer Versionen. Segoe UI ist auf den meisten Bildschirmen schärfer.
 server	Server	Server
 serverSoftware	Server software	Serversoftware
 settings	Settings	Einstellungen

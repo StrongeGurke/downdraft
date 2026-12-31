@@ -208,12 +208,14 @@ pub struct App {
     /// Runs after the frame, when everything is back in its place.
     pub later: Vec<Later>,
     pub demo: bool,
+    /// The fonts that are loaded are the serif ones.
+    serif: bool,
 }
 
 impl App {
     pub fn new(ctx: &egui::Context, link: Link) -> Self {
         let th = Theme::new(true, "leaf");
-        crate::theme::fonts(ctx);
+        crate::theme::fonts(ctx, false);
         th.apply(ctx);
         egui_extras::install_image_loaders(ctx);
         let mut app = Self {
@@ -257,6 +259,7 @@ impl App {
             changes: 0,
             later: Vec::new(),
             demo: false,
+            serif: false,
         };
         app.reload();
         app
@@ -326,6 +329,10 @@ impl App {
         };
         self.th = Theme::new(dark, &self.settings.accent);
         self.th.apply(&self.ctx);
+        if self.serif != self.settings.serif_text {
+            self.serif = self.settings.serif_text;
+            crate::theme::fonts(&self.ctx, self.serif);
+        }
     }
 
     pub fn reload(&mut self) {

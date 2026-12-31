@@ -976,6 +976,8 @@ pub struct Settings {
     pub auto_update: bool,
     pub theme: String,
     pub accent: String,
+    /// The serif face for all text, not only for headings.
+    pub serif_text: bool,
     /// One line per download in the list.
     pub compact: bool,
     /// `full`, `reduced` or `off`.
@@ -1073,6 +1075,7 @@ impl Default for Settings {
             auto_update: true,
             theme: "dark".into(),
             compact: false,
+            serif_text: false,
             accent: "leaf".into(),
             effects: "full".into(),
             language: "en".into(),

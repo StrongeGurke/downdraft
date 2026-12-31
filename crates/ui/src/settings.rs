@@ -496,6 +496,7 @@ fn look(app: &mut App, ui: &mut Ui) {
     let th = app.th;
     theme_choice(app, ui);
     accents(app, ui);
+    switch(app, ui, t("serifText"), t("serifTextHint"), |s| &mut s.serif_text);
     let mut on = app.settings.effects != "off";
     if toggle(ui, &th, &mut on, t("islandMoves"), t("effectsHint")) {
         app.change(|s| s.effects = if on { "full" } else { "off" }.into());

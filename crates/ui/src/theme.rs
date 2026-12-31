@@ -116,6 +116,9 @@ impl Theme {
 
     pub fn apply(&self, ctx: &egui::Context) {
         let mut v = if self.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
+        // Every glyph starts on a whole pixel. Placing them in between spreads
+        // their stems over two columns and looks blurry, above all at 100 %.
+        v.text_options.subpixel_binning = false;
         v.override_text_color = Some(self.text);
         v.weak_text_color = Some(self.dim);
         v.hyperlink_color = self.accent;
@@ -178,23 +181,43 @@ pub fn bold_family() -> FontFamily {
     FontFamily::Name("bold".into())
 }
 
+/// Headings keep the serif face of the logo; at small sizes it gives way to the
+/// interface face.
 pub fn bold(size: f32) -> FontId {
-    FontId::new(size, bold_family())
+    FontId::new(size, if size >= 18.0 { FontFamily::Name("display".into()) } else { bold_family() })
 }
 
 pub fn regular(size: f32) -> FontId {
     FontId::new(size, FontFamily::Proportional)
 }
 
-pub fn fonts(ctx: &egui::Context) {
+/// A face that comes with Windows. It is hinted for low resolutions, and
+/// nothing of it is shipped with the app.
+fn system_font(file: &str) -> Option<FontData> {
+    let windows = std::env::var_os("WINDIR")?;
+    std::fs::read(std::path::Path::new(&windows).join("Fonts").join(file)).ok().map(FontData::from_owned)
+}
+
+pub fn fonts(ctx: &egui::Context, serif: bool) {
     let mut f = FontDefinitions::empty();
-    let add = |f: &mut FontDefinitions, name: &str, bytes: &'static [u8], family: FontFamily| {
-        f.font_data.insert(name.into(), Arc::new(FontData::from_static(bytes)));
-        f.families.entry(family).or_default().insert(0, name.into());
+    let serif_regular = FontData::from_static(include_bytes!("../assets/SourceSerif4-Regular.ttf"));
+    let serif_bold = FontData::from_static(include_bytes!("../assets/SourceSerif4-Semibold.ttf"));
+    for (name, data) in [("serif", serif_regular), ("serif-bold", serif_bold)] {
+        f.font_data.insert(name.into(), Arc::new(data));
+    }
+    // The serif faces stay behind the system ones, for Windows without them.
+    let mut family = |name: FontFamily, system: &str, fallback: &str| {
+        let mut faces = vec![fallback.to_owned()];
+        if let Some(data) = (!serif).then(|| system_font(system)).flatten() {
+            f.font_data.insert(system.into(), Arc::new(data));
+            faces.insert(0, system.into());
+        }
+        f.families.insert(name, faces);
     };
-    add(&mut f, "regular", include_bytes!("../assets/SourceSerif4-Regular.ttf"), FontFamily::Proportional);
-    add(&mut f, "bold", include_bytes!("../assets/SourceSerif4-Semibold.ttf"), bold_family());
-    f.families.insert(FontFamily::Monospace, vec!["regular".into()]);
+    family(FontFamily::Proportional, "segoeui.ttf", "serif");
+    family(FontFamily::Monospace, "segoeui.ttf", "serif");
+    family(bold_family(), "seguisb.ttf", "serif-bold");
+    f.families.insert(FontFamily::Name("display".into()), vec!["serif-bold".into()]);
     ctx.set_fonts(f);
 }
 
