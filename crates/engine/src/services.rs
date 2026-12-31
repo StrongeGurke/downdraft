@@ -477,8 +477,11 @@ impl Engine {
                 continue;
             }
             let ask = async { self.provider_api(&account.id).await?.availability(&order).await };
-            let state = if provider.cache { ask.await.unwrap_or_default() } else { CacheState::Unknown };
-            out.push(Availability { account: account.id.clone(), state });
+            let (state, problem) = match if provider.cache { ask.await } else { Ok(CacheState::Unknown) } {
+                Ok(state) => (state, None),
+                Err(e) => (CacheState::Unknown, Some(Failure { code: e.code().into(), message: e.to_string() })),
+            };
+            out.push(Availability { account: account.id.clone(), state, problem });
         }
         Ok(out)
     }

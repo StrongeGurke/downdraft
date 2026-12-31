@@ -24,7 +24,7 @@ pub async fn resolve(via: &Interface, host: &str) -> Result<Vec<Ipv4Addr>> {
     for server in own.chain([FALLBACK]).take(3) {
         match ask(via, server, host).await {
             Ok(list) if !list.is_empty() => return Ok(list),
-            Ok(_) => last = Some(Error::Network("the host name could not be resolved".into())),
+            Ok(_) => last = Some(Error::Network("no IPv4 address found, and the VPN route only uses IPv4".into())),
             Err(e) => last = Some(e),
         }
     }

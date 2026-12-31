@@ -52,6 +52,7 @@ browser_ignore	Leave to the browser	Dem Browser überlassen
 browser_start	Start at once	Sofort starten
 browserRule	From the browser	Aus dem Browser
 cachedAt	Ready at {0} at once	Bei {0} sofort bereit
+cachedOnlyNone	No service is known to have it ready, so nothing will be started.	Kein Dienst hat es nachweislich bereit, deshalb wird nichts gestartet.
 cancel	Cancel	Abbrechen
 cannotPlay	This format cannot be played here. Another player such as VLC or mpv can do it.	Dieses Format lässt sich hier nicht abspielen. Ein anderer Player wie VLC oder mpv kann es.
 categoryDirs	Sort files into folders by type	Dateien nach Typ in Ordner sortieren
@@ -197,6 +198,7 @@ findVideo	Look for a video	Nach einem Video suchen
 finishedAt	Finished	Abgeschlossen
 flags	Show countries of peers	Länder der Teilnehmer zeigen
 flagsHint	Looked up in a table inside of Downdraft. No address is sent anywhere.	Wird in einer Tabelle in Downdraft nachgeschlagen. Keine Adresse wird irgendwohin gesendet.
+focusPrograms	Also while one of these programs is in front	Auch während eines dieser Programme im Vordergrund ist
 folder	Folder	Ordner
 font	Fonts	Schriften
 format	Format	Format
@@ -533,6 +535,7 @@ videosHint	Paste the address of a page, and Downdraft loads its video or music w
 vpnAdapter	VPN adapter	VPN-Adapter
 vpnAuto	Detect automatically	Automatisch erkennen
 vpnHint	Your VPN app has to be connected. Downdraft only uses its adapter and stops when it disappears.	Deine VPN-App muss verbunden sein. Downdraft nutzt nur deren Adapter und stoppt, sobald er verschwindet.
+vpnIpv4	Only IPv4 is used over the VPN. Servers with IPv6 alone cannot be reached.	Über das VPN wird nur IPv4 genutzt. Server, die nur IPv6 haben, sind nicht erreichbar.
 vt_lookup	By checksum only	Nur per Prüfsumme
 vt_off	Never	Nie
 vt_upload	Also upload unknown files	Unbekannte Dateien auch hochladen
@@ -638,7 +641,7 @@ autoAccount	Best available	Bester verfügbarer
 checkCache	Ask services whether they have it	Bei den Diensten nachfragen
 cache_cached	available at once	sofort verfügbar
 cache_missing	not in the cache	nicht im Cache
-cache_unknown	unknown	unbekannt
+cache_unknown	cannot tell in advance	kann es vorab nicht sagen
 keepHistory	Keep a history of finished downloads	Verlauf abgeschlossener Downloads führen
 keepHistoryHint	Stays on this computer. Private downloads are never in it.	Bleibt auf diesem Computer. Private Downloads stehen nie darin.
 backupTitle	Backup	Sicherung

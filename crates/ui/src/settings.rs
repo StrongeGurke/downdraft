@@ -87,6 +87,7 @@ const PAGES: [Page; 12] = [
             "focusFullscreen",
             "focusBattery",
             "focusMetered",
+            "focusPrograms",
             "focusHold",
             "focusLimit",
             "focusActive",
@@ -840,6 +841,11 @@ fn focus(app: &mut App, ui: &mut Ui, s: &mut State) {
     switch(app, ui, t("focusFullscreen"), "", |s| &mut s.focus.fullscreen);
     switch(app, ui, t("focusBattery"), "", |s| &mut s.focus.battery);
     switch(app, ui, t("focusMetered"), "", |s| &mut s.focus.metered);
+    let listed = app.settings.focus.programs.join(", ");
+    if let Some(v) = field(ui, &th, t("focusPrograms"), |ui| setting(ui, "focus-programs", &listed, "game.exe, obs64.exe")) {
+        let programs = v.split([',', ';']).map(|p| p.trim().to_owned()).filter(|p| !p.is_empty()).collect();
+        app.change(|s| s.focus.programs = programs);
+    }
     switch(app, ui, t("focusHold"), "", |s| &mut s.focus.hold_low);
     let f = app.settings.focus.clone();
     amount(app, ui, t("focusLimit"), f.speed_limit / 1024, 0..=10_000_000, |s, n| s.focus.speed_limit = n * 1024);
@@ -1247,6 +1253,9 @@ fn report(r: &RouteReport) -> String {
     if crate::text::has(&key) {
         let servers = if r.dns_servers.is_empty() { String::new() } else { format!(" ({})", r.dns_servers.join(", ")) };
         lines.push(tf("routeDns", &[&format!("{}{servers}", t(&key))]));
+    }
+    if r.dns == "vpn" {
+        lines.push(t("vpnIpv4").into());
     }
     if !r.exit.is_empty() {
         lines.push(tf("routeExit", &[&r.exit]));

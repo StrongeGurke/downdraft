@@ -102,12 +102,20 @@ pub struct Focus {
     pub battery: bool,
     /// Turns itself on while the network is paid by volume.
     pub metered: bool,
+    /// Turns itself on while one of these programs, by file name, is in front.
+    pub programs: Vec<String>,
     /// Bytes per second, 0 leaves the speed alone.
     pub speed_limit: u64,
     pub max_active: usize,
     pub connections: u32,
     /// Downloads with low priority wait.
     pub hold_low: bool,
+}
+
+impl Focus {
+    pub fn is_listed(&self, program: &str) -> bool {
+        self.programs.iter().any(|p| p.eq_ignore_ascii_case(program))
+    }
 }
 
 impl Default for Focus {
@@ -117,6 +125,7 @@ impl Default for Focus {
             fullscreen: false,
             battery: false,
             metered: false,
+            programs: Vec::new(),
             speed_limit: 1024 * 1024,
             max_active: 1,
             connections: 2,
@@ -526,7 +535,6 @@ pub struct Secrets {
     pub username: String,
     pub password: String,
     pub cookie: String,
-    pub headers: Vec<(String, String)>,
     /// Trackers the user has added to this torrent.
     pub trackers: Vec<String>,
 }
@@ -537,7 +545,7 @@ impl Secrets {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Failure {
     pub code: String,
