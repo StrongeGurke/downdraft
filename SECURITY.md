@@ -35,3 +35,14 @@ latest version receives fixes, and Downdraft installs it by itself.
 
 The installer is not signed with a Windows code signing certificate, so SmartScreen may warn you. Compare it with
 `SHA256SUMS.txt` from the release if you want to be sure.
+
+Releases made with the current workflows also carry a provenance attestation, which says which run of the
+public workflows built a file, and an SBOM of the Rust packages. Check a download with the
+[GitHub CLI](https://cli.github.com):
+
+```
+gh attestation verify Downdraft-<tag>-setup.exe --repo StrongeGurke/downdraft
+```
+
+This is not a Windows publisher signature and does not affect SmartScreen. The SBOM is read from `Cargo.lock`, so
+it does not list files that are copied into the repository, such as hls.js; see `THIRD-PARTY-NOTICES.md` for those.

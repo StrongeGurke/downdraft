@@ -6,6 +6,26 @@ signing service exists. None of the steps below has been run with a real certifi
 
 This is separate from the signature of updates, which the release workflow already adds and the app checks.
 
+## Code signing policy
+
+**Status: not in effect.** The project has not been accepted by SignPath Foundation. The text below describes how
+signing will work if an application is accepted.
+
+Free code signing provided by SignPath.io, certificate by SignPath Foundation
+
+| Role | Who |
+| --- | --- |
+| Committers and reviewers | [StrongeGurke](https://github.com/StrongeGurke) |
+| Approvers | [StrongeGurke](https://github.com/StrongeGurke) |
+
+Changes by anyone else are reviewed before they are merged. Every signing request is approved by hand. Only files
+built from this repository on GitHub-hosted runners are signed; helper programs that Downdraft downloads are not.
+Whom the program talks to is listed in [PRIVACY.md](../PRIVACY.md).
+
+The workflows do not submit anything to SignPath yet. SignPath signs a finished upload, while Tauri changes the
+program as it bundles it and expects a local signing command. The program, the installer and the updater signature
+have to be produced in the right order, and that can only be built and tried with a SignPath project that exists.
+
 ## Ways to get a signature
 
 - [SignPath Foundation](https://signpath.org/terms) signs open source projects for free if they meet its conditions. The

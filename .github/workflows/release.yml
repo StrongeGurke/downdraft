@@ -5,11 +5,26 @@ on:
   push:
     tags: ["v*"]
 permissions:
-  contents: write
-  actions: read
+  contents: read
 jobs:
-  publish:
+  sbom:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with: { file: Cargo.lock, output-file: downdraft.spdx.json, upload-artifact: false, upload-release-assets: false }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: sbom, path: downdraft.spdx.json, if-no-files-found: error }
+  publish:
+    needs: sbom
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+      attestations: write
     timeout-minutes: 60
     outputs:
       sign: ${{ steps.extension.outputs.sign }}
@@ -17,8 +32,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@v7
-        with: { fetch-depth: 0 }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
       - name: Compare versions
         run: |
           grep -q "^version = \"${TAG#v}\"" Cargo.toml
@@ -34,6 +49,8 @@ jobs:
           gh run watch "$run" --interval 10 --exit-status > /dev/null
           gh run download "$run" --name app --dir app
       - run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: sbom, path: sbom }
       - name: Sign for the updater
         run: npx tauri signer sign --app-version "${TAG#v}" app/setup.exe > /dev/null
         env:
@@ -46,6 +63,7 @@ jobs:
           mv app/setup.exe "out/Downdraft-$TAG-setup.exe"
           mv app/portable.exe "out/Downdraft-$TAG-portable.exe"
           cp THIRD-PARTY-NOTICES.md out/
+          cp sbom/downdraft.spdx.json "out/Downdraft-$TAG-sbom.spdx.json"
           for b in firefox chrome; do (cd dist-extension/$b && zip -qr "../../out/downdraft-extension-$b.zip" .); done
           node scripts/latest.mjs app/setup.exe.sig "$TAG" > out/latest.json
           # Mozilla has already signed an extension that has not changed.
@@ -57,11 +75,25 @@ jobs:
             echo "sign=1" >> "$GITHUB_OUTPUT"
           fi
           (cd out && sha256sum * > SHA256SUMS.txt)
+      # The programs themselves were attested by the CI run that built them.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            out/SHA256SUMS.txt
+            out/*.zip
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: out/*.exe
+          sbom-path: sbom/downdraft.spdx.json
       - name: Publish
         run: gh release create "$TAG" out/* --title "Downdraft $TAG" --notes-file "docs/releases/$TAG.md" --verify-tag
   extension:
     needs: publish
     if: needs.publish.outputs.sign
+    permissions:
+      contents: write
     uses: ./.github/workflows/extension.yml
     with: { tag: "${{ github.ref_name }}" }
-    secrets: inherit
+    secrets:
+      AMO_ISSUER: ${{ secrets.AMO_ISSUER }}
+      AMO_SECRET: ${{ secrets.AMO_SECRET }}

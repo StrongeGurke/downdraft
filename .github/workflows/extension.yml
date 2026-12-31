@@ -8,6 +8,9 @@ on:
   workflow_call:
     inputs:
       tag: { required: true, type: string }
+    secrets:
+      AMO_ISSUER: { required: false }
+      AMO_SECRET: { required: false }
 permissions:
   contents: write
 jobs:
@@ -24,10 +27,10 @@ jobs:
         run: |
           if [ -n "$WEB_EXT_API_KEY" ] && [ -n "$WEB_EXT_API_SECRET" ]; then echo "there=1" >> "$GITHUB_OUTPUT"
           else echo "::warning::AMO_ISSUER and AMO_SECRET are missing, so the release has no signed Firefox extension."; fi
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.keys.outputs.there
-        with: { ref: "${{ inputs.tag }}" }
-      - uses: actions/setup-node@v7
+        with: { persist-credentials: false, ref: "${{ inputs.tag }}" }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.keys.outputs.there
         with: { node-version: 24 }
       - name: Sign and attach
