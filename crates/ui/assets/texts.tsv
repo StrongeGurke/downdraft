@@ -191,6 +191,8 @@ failed	Failed	Fehlgeschlagen
 feeds	Feeds	Feeds
 feedsHint	The service checks these addresses and loads new entries by itself. TorBox offers this with its Pro plan.	Der Dienst prüft diese Adressen und lädt neue Einträge von selbst. Bei TorBox gehört das zum Pro-Tarif.
 fileName	File name	Dateiname
+findNothing	No setting matches.	Keine Einstellung passt.
+findSetting	Search settings	Einstellungen suchen
 findVideo	Look for a video	Nach einem Video suchen
 finishedAt	Finished	Abgeschlossen
 flags	Show countries of peers	Länder der Teilnehmer zeigen
@@ -204,6 +206,9 @@ general	General	Allgemein
 getKey	Get key	Schlüssel holen
 giveBack	Share while downloading	Beim Laden teilen
 giveBackHint	Many torrents are faster this way.	Viele Torrents sind so schneller.
+grpFiles	Files and videos	Dateien und Videos
+grpPrivacy	Privacy and network	Datenschutz und Netz
+grpSources	Cloud and sources	Cloud und Quellen
 hash	Info hash	Info-Hash
 historyDays	Remove finished downloads from the list after days (0 = never)	Fertige Downloads aus der Liste entfernen nach Tagen (0 = nie)
 hls	Video stream	Videostream
@@ -300,7 +305,9 @@ otherPlayer	Open in another player	In anderem Player öffnen
 overhead	Received twice or wasted	Doppelt oder umsonst geladen
 ownDir	Always use this folder	Immer diesen Ordner verwenden
 p2p	Torrent & Usenet	Torrent & Usenet
+pageClouds	Cloud and storage	Cloud und Speicher
 pageHint	Downdraft can load the video on this page. It needs these programs for that.	Downdraft kann das Video auf dieser Seite laden. Dafür braucht es diese Programme.
+pageTransfers	Speed and focus	Tempo und Fokus
 parallel	Simultaneous downloads	Gleichzeitige Downloads
 password	Password	Passwort
 passwordBody	For protected archives the password is enough.	Bei geschützten Archiven genügt das Passwort.

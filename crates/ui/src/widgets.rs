@@ -126,7 +126,37 @@ pub fn colored(ui: &mut Ui, text: &str, color: Color32) {
 
 pub fn title(ui: &mut Ui, text: &str) {
     ui.add_space(6.0);
-    ui.label(egui::RichText::new(text).font(bold(16.5)));
+    let r = ui.label(egui::RichText::new(text).font(bold(16.5)));
+    found(ui, text, r.rect);
+}
+
+fn seek_id() -> egui::Id {
+    egui::Id::unique("sought-setting")
+}
+
+/// The setting with this name is scrolled to and marked.
+pub fn seek(ctx: &egui::Context, label: Option<&str>) {
+    ctx.data_mut(|d| match label {
+        Some(label) => {
+            d.insert_temp(seek_id(), (label.to_owned(), 2_u8));
+        }
+        None => d.remove::<(String, u8)>(seek_id()),
+    });
+}
+
+fn found(ui: &mut Ui, label: &str, rect: Rect) {
+    let Some((sought, scrolls)) = ui.data(|d| d.get_temp::<(String, u8)>(seek_id())) else { return };
+    if sought != label {
+        return;
+    }
+    // Twice, because the page is only measured after the first time.
+    if scrolls > 0 {
+        ui.scroll_to_rect(rect, Some(egui::Align::Center));
+        ui.data_mut(|d| d.insert_temp(seek_id(), (sought, scrolls - 1)));
+        ui.ctx().request_repaint();
+    }
+    let mark = Rect::from_min_max(pos2(rect.left() - 9.0, rect.top()), pos2(rect.left() - 6.0, rect.bottom()));
+    ui.painter().rect_filled(mark, 1.0, ui.visuals().selection.stroke.color);
 }
 
 /// A switch with its label and an explanation. Returns whether it was used.
@@ -143,6 +173,7 @@ pub fn toggle(ui: &mut Ui, th: &Theme, on: &mut bool, label: &str, explanation: 
         r.mark_changed();
     }
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), *on, label));
+    found(ui, label, rect);
     let p = ui.painter();
     let mut y = rect.center().y - height / 2.0;
     p.galley(pos2(rect.left(), y), a.clone(), th.text);
@@ -218,7 +249,9 @@ pub fn select<T: PartialEq + Clone>(
 pub fn field<R>(ui: &mut Ui, th: &Theme, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
-        let name = ui.label(egui::RichText::new(label).font(regular(13.5)).color(th.dim)).id;
+        let shown = ui.label(egui::RichText::new(label).font(regular(13.5)).color(th.dim));
+        found(ui, label, shown.rect);
+        let name = shown.id;
         let before: Option<egui::Id> = ui.data_mut(|d| d.get_temp(label_id())).flatten();
         ui.data_mut(|d| d.insert_temp(label_id(), Some(name)));
         let r = add(ui);

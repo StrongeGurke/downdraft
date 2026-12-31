@@ -372,7 +372,7 @@ pub fn app(ctx: &egui::Context, view: &str, language: &str, theme: &str, asked: 
 }
 
 /// All views that can be shown.
-pub const VIEWS: [&str; 34] = [
+pub const VIEWS: [&str; 32] = [
     "main",
     "details",
     "compact",
@@ -401,10 +401,8 @@ pub const VIEWS: [&str; 34] = [
     "set-p2p",
     "set-indexers",
     "set-clouds",
-    "set-storage",
     "set-browser",
     "set-about",
-    "set-focusPage",
     "history",
     "history-list",
 ];
