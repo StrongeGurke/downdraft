@@ -138,3 +138,16 @@ fn date(text: &str) -> String {
         Err(_) => text.chars().take(25).collect(),
     }
 }
+
+#[cfg(test)]
+mod hostile {
+    use super::*;
+
+    #[test]
+    fn damaged_input_never_panics() {
+        let sample = br#"<?xml version="1.0"?><rss xmlns:torznab="x"><channel><item><title>A</title><link>https://x.example/a.torrent</link><size>5</size><pubDate>Mon, 01 Jan 2026 00:00:00 +0000</pubDate><enclosure url="magnet:?xt=urn:btih:abc" length="5"/><torznab:attr name="seeders" value="3"/></item></channel></rss>"#;
+        crate::mangle::mangle(sample, |x| {
+            let _ = parse(x, false);
+        });
+    }
+}

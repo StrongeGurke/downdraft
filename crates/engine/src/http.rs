@@ -108,11 +108,6 @@ pub async fn get(client: &Client, spec: &Spec, url: &Url, range: Option<Range<'_
     }
     if url.origin() == spec.url.origin() {
         let s = &spec.secrets;
-        for (k, v) in &s.headers {
-            if !["range", "host", "accept-encoding", "content-length", "connection"].contains(&k.to_ascii_lowercase().as_str()) {
-                req = req.header(k, v);
-            }
-        }
         if !s.cookie.is_empty() {
             req = req.header(COOKIE, &s.cookie);
         }

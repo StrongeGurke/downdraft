@@ -22,7 +22,6 @@ sha2 = "0.10"
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-clipboard-manager = "2"
-tauri-plugin-notification = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls"] }
@@ -36,6 +35,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Power",
     "Win32_UI_WindowsAndMessaging",
 ] }
+tauri-winrt-notification = "0.8"
 winreg = "0.56"
 
 [dev-dependencies]

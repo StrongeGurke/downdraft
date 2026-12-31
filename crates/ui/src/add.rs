@@ -114,6 +114,22 @@ impl State {
         }
     }
 
+    /// More downloads from outside while the dialog is open.
+    pub fn extend(&mut self, given: Vec<NewDownload>) {
+        for d in given {
+            if d.source.is_some() {
+                self.sources.push(d);
+            } else {
+                if !self.text.is_empty() {
+                    self.text.push('\n');
+                }
+                self.text.push_str(&d.url);
+                self.given.push(d);
+            }
+        }
+        self.look_again();
+    }
+
     pub fn look_again(&mut self) {
         self.due = Some(Instant::now());
     }
@@ -577,7 +593,15 @@ fn cache(app: &App, ui: &mut Ui, s: &State, act: &mut Act) {
             CacheState::Missing => ("cache_missing", th.dim),
             CacheState::Unknown => ("cache_unknown", th.dim),
         };
-        widgets::colored(ui, &format!("{}: {}", app.account_name(&a.account), t(key)), color);
+        let name = app.account_name(&a.account);
+        match &a.problem {
+            Some(e) => widgets::colored(ui, &format!("{name}: {}", failure(&e.code, &e.message)), th.bad),
+            None => widgets::colored(ui, &format!("{name}: {}", t(key)), color),
+        }
+    }
+    // Said before the start, not only when it has failed.
+    if s.cached_only && s.cached.iter().all(|a| a.state != CacheState::Cached) {
+        widgets::colored(ui, t("cachedOnlyNone"), th.bad);
     }
 }
 

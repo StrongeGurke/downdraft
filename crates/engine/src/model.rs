@@ -102,12 +102,20 @@ pub struct Focus {
     pub battery: bool,
     /// Turns itself on while the network is paid by volume.
     pub metered: bool,
+    /// Turns itself on while one of these programs, by file name, is in front.
+    pub programs: Vec<String>,
     /// Bytes per second, 0 leaves the speed alone.
     pub speed_limit: u64,
     pub max_active: usize,
     pub connections: u32,
     /// Downloads with low priority wait.
     pub hold_low: bool,
+}
+
+impl Focus {
+    pub fn is_listed(&self, program: &str) -> bool {
+        self.programs.iter().any(|p| p.eq_ignore_ascii_case(program))
+    }
 }
 
 impl Default for Focus {
@@ -117,6 +125,7 @@ impl Default for Focus {
             fullscreen: false,
             battery: false,
             metered: false,
+            programs: Vec::new(),
             speed_limit: 1024 * 1024,
             max_active: 1,
             connections: 2,
@@ -526,6 +535,8 @@ pub struct Secrets {
     pub username: String,
     pub password: String,
     pub cookie: String,
+    /// Kept from earlier versions so that no stored data gets lost. Nothing sets
+    /// them, and they are not sent: a redirect would carry them to another host.
     pub headers: Vec<(String, String)>,
     /// Trackers the user has added to this torrent.
     pub trackers: Vec<String>,
@@ -537,7 +548,7 @@ impl Secrets {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Failure {
     pub code: String,
@@ -969,11 +980,15 @@ pub struct Settings {
     pub consent: Consent,
     pub watch_clipboard: bool,
     pub notifications: bool,
+    /// Also notify when a download from outside starts.
+    pub notify_added: bool,
     pub close_to_tray: bool,
     pub autostart: bool,
     pub auto_update: bool,
     pub theme: String,
     pub accent: String,
+    /// The serif face for all text, not only for headings.
+    pub serif_text: bool,
     /// One line per download in the list.
     pub compact: bool,
     /// `full`, `reduced` or `off`.
@@ -987,7 +1002,7 @@ pub struct Settings {
 }
 
 pub const MAX_CONNECTIONS: u32 = 32;
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 /// What a common browser sends. A name of our own would make every download
 /// recognizable.
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0";
@@ -1065,16 +1080,18 @@ impl Default for Settings {
             consent: Consent::default(),
             watch_clipboard: false,
             notifications: true,
+            notify_added: true,
             close_to_tray: true,
             autostart: false,
             auto_update: true,
             theme: "dark".into(),
             compact: false,
+            serif_text: false,
             accent: "leaf".into(),
             effects: "full".into(),
             language: "en".into(),
             browser_integration: true,
-            confirm_browser: true,
+            confirm_browser: false,
             welcomed: false,
         }
     }
@@ -1092,6 +1109,10 @@ pub fn migrate(v: &mut serde_json::Value) {
     // Who has chosen a number of connections keeps exactly that.
     if version < 4 && s.get("connections").and_then(Value::as_u64).is_some_and(|n| n != 8) {
         s.insert("autoConnections".into(), json!(false));
+    }
+    // Asking was the default and opened the window for every download.
+    if version < 5 && s.get("confirmBrowser") == Some(&json!(true)) {
+        s.remove("confirmBrowser");
     }
     s.insert("version".into(), json!(VERSION));
     if version >= 2 {

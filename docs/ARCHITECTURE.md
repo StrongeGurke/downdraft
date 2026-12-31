@@ -84,10 +84,16 @@ both exchange one JSON value per line (`crates/ui/src/protocol.rs`): requests an
 only a few megabytes stay in memory, and if it ever crashes, downloads go on. `Ask` lists everything the window can ask for, and
 `src-tauri/src/commands.rs` answers it.
 
+The window only opens when the user asks for it: the tray, a notification, starting the program again, or a finished queue with
+a countdown. Downloads from outside are added by the background program and announced by `notify.rs`; a question they raise
+waits in `window.rs` until a window exists, and is kept as a paused download if the program quits first.
+
 - Nothing is drawn while nothing changes. The list only lays out visible rows.
 - `island.rs` is the only part that moves, driven by a spring that gives the same result at every frame rate. Dialogs start from its
   position. Values change once per second. Please keep other parts free of transitions.
 - `theme.rs` derives every colour from one hue in OKLCH. A test checks the contrast of all of them.
+- Glyphs start on whole pixels (no sub-pixel binning). Text uses Segoe UI as installed with Windows, nothing of it is shipped;
+  headings use the embedded Source Serif 4, which also stands in where Segoe UI is missing.
 - `assets/texts.tsv` holds all texts in English and German. Tests find missing ones, also in every view.
 - `demo.rs` fills the window with example data for tests and for the pictures in the README.
 - The graphics layer falls back to Windows' software renderer on computers without a suitable graphics card.
@@ -135,4 +141,4 @@ it when it quits, when you ask for it, or after 10 to 20 idle minutes without a 
 ## Releases
 
 The CI builds the installer once, installs it, uses it from Firefox and Chrome and keeps it. A tag on the same commit makes `release.yml` sign and
-publish exactly that file. The extension has its own version and is only signed again when it has changed.
+publish exactly that file, after checking the attestation that names the CI run which built it. The extension has its own version and is only signed again when it has changed.

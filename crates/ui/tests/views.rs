@@ -80,3 +80,17 @@ fn a_click_beside_a_dialog_does_not_cover_it() {
     h.run_steps(4);
     assert!(asked.borrow().iter().any(|a| matches!(a, Ask::Add { .. })));
 }
+
+#[test]
+fn settings_search_leads_to_the_setting() {
+    let (mut h, asked) = open("set-general", "en", [1120.0, 740.0]);
+    h.get_by_role_and_label(Role::TextInput, "Search settings").click();
+    h.run_steps(3);
+    h.event(Event::Text("countries of peers".into()));
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::Button, "Show countries of peers").click();
+    h.run_steps(8);
+    h.get_by_role_and_label(Role::CheckBox, "Show countries of peers").click();
+    h.run_steps(4);
+    assert!(asked.borrow().iter().any(|a| matches!(a, Ask::SetSettings { settings } if !settings.torrent.flags)));
+}

@@ -1,5 +1,6 @@
 //! Signs that the PC is needed for something else. Windows is asked for one
-//! state at a time; no program names or windows are looked at.
+//! state at a time. The name of the program in front is only read if the user
+//! has listed programs, and it is neither kept nor sent anywhere.
 
 /// A game, presentation or other program fills the screen.
 #[cfg(windows)]
@@ -11,6 +12,38 @@ pub fn fullscreen() -> bool {
     // SAFETY: the call only writes to the given value.
     let ok = unsafe { SHQueryUserNotificationState(&mut state) } >= 0;
     ok && [QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE].contains(&state)
+}
+
+/// File name of the program the user is working with.
+#[cfg(windows)]
+pub fn foreground_program() -> Option<String> {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION},
+        UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId},
+    };
+    let mut name = [0u16; 1024];
+    let mut len = name.len() as u32;
+    // SAFETY: a missing window gives no process, which cannot be opened; the
+    // buffer is as long as said and the handle is closed once.
+    let ok = unsafe {
+        let mut id = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &mut id);
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
+        if process.is_null() {
+            return None;
+        }
+        let ok = QueryFullProcessImageNameW(process, 0, name.as_mut_ptr(), &mut len) != 0;
+        CloseHandle(process);
+        ok
+    };
+    let path = String::from_utf16_lossy(name.get(..len as usize)?);
+    ok.then(|| path.rsplit('\\').next().unwrap_or(&path).to_owned())
+}
+
+#[cfg(not(windows))]
+pub fn foreground_program() -> Option<String> {
+    None
 }
 
 #[cfg(windows)]
@@ -93,5 +126,17 @@ mod tests {
         assert!(free <= total && total > 0);
         // Only that the call works; what it says depends on the PC.
         let _ = super::metered();
+    }
+}
+
+#[cfg(test)]
+mod program_tests {
+    #[test]
+    fn listed_programs_are_matched_without_case() {
+        let focus = crate::model::Focus { programs: vec!["Game.exe".into()], ..Default::default() };
+        assert!(focus.is_listed("game.EXE"));
+        assert!(!focus.is_listed("game"));
+        // Only that the call works; which program is in front depends on the PC.
+        let _ = super::foreground_program();
     }
 }

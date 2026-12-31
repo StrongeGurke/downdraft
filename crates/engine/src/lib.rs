@@ -21,6 +21,8 @@ mod http;
 mod job;
 mod limiter;
 mod logos;
+#[cfg(test)]
+mod mangle;
 mod model;
 pub mod net;
 mod power;

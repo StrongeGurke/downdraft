@@ -2,7 +2,8 @@
 //! nothing of it stays in memory. Both sides talk over its pipes, which nobody
 //! else can reach.
 
-use crate::{commands, platform, App};
+use crate::{commands, notify, platform, App};
+use downdraft_engine::NewDownload;
 use downdraft_ui::protocol::{Ask, Line, Request};
 use std::{
     future::Future,
@@ -13,7 +14,6 @@ use std::{
     time::Duration,
 };
 use tauri::{async_runtime, AppHandle, Manager};
-use tauri_plugin_notification::NotificationExt;
 
 #[derive(Default)]
 pub struct Window {
@@ -155,7 +155,8 @@ fn closed(app: &AppHandle, ok: bool) {
         return complain(app);
     }
     let state = app.state::<App>();
-    if again == Some(true) || with(app, |w| !w.waiting.is_empty()) {
+    // Only an explicit request opens a new one.
+    if again == Some(true) {
         show(app);
     } else if !state.engine.settings().close_to_tray {
         crate::quit(app);
@@ -163,8 +164,7 @@ fn closed(app: &AppHandle, ok: bool) {
 }
 
 fn complain(app: &AppHandle) {
-    let text = downdraft_ui::text::t("windowFailed");
-    let _ = app.notification().builder().title("Downdraft").body(text).show();
+    notify::show(app, "Downdraft", Some(downdraft_ui::text::t("windowFailed")), false);
 }
 
 /// Tells the window something, or keeps it until there is one.
@@ -177,9 +177,33 @@ pub fn tell(app: &AppHandle, line: Line) {
             if matches!(line, Line::Clipboard(_)) {
                 w.waiting.retain(|l| !matches!(l, Line::Clipboard(_)));
             }
-            w.waiting.push(line);
+            keep(&mut w.waiting, line);
         }
     });
+}
+
+/// Downloads that wait for an answer are asked about together.
+fn keep(waiting: &mut Vec<Line>, line: Line) {
+    let line = match line {
+        Line::Offer(more) => {
+            if let Some(Line::Offer(list)) = waiting.iter_mut().find(|l| matches!(l, Line::Offer(_))) {
+                return list.extend(more);
+            }
+            Line::Offer(more)
+        }
+        other => other,
+    };
+    waiting.push(line);
+}
+
+/// Removes the downloads nobody has been asked about yet.
+pub fn take_offers(app: &AppHandle) -> Vec<NewDownload> {
+    with(app, |w| {
+        let (offers, rest): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut w.waiting).into_iter().partition(|l| matches!(l, Line::Offer(_)));
+        w.waiting = rest;
+        offers.into_iter().filter_map(|l| if let Line::Offer(list) = l { Some(list) } else { None }).flatten().collect()
+    })
 }
 
 /// Tells the window something that it finds out by itself when it opens.

@@ -670,8 +670,10 @@ impl Engine {
 
     fn check_focus(&self) {
         let focus = self.lock().settings.focus.clone();
-        let on =
-            focus.fullscreen && power::fullscreen() || focus.battery && power::on_battery() || focus.metered && power::metered();
+        let on = focus.fullscreen && power::fullscreen()
+            || focus.battery && power::on_battery()
+            || focus.metered && power::metered()
+            || !focus.programs.is_empty() && power::foreground_program().is_some_and(|p| focus.is_listed(&p));
         if self.focus_auto.swap(on, Relaxed) == on || focus.active || self.boost_left() > 0 {
             return;
         }

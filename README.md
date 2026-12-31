@@ -21,8 +21,10 @@ The interface is native: no browser engine, drawn by the graphics card, open in 
 - **Adaptive connections**: a download starts with 8 and only takes more while they make it faster. It backs off when the server
   refuses, and remembers what worked for each website. Limits are shared fairly, with a priority per download and limits per
   queue and website.
-- **Focus mode** slows things down while you play or work, by hand, when a program fills the screen, on battery or on a
-  metered connection. A boost lifts the limit for half an hour.
+- **Focus mode** slows things down while you play or work, by hand, when a program fills the screen or one you have named is in
+  front, on battery or on a metered connection. A boost lifts the limit for half an hour.
+- **Stays out of the way**: downloads from the browser start in the background. A Windows notification says so, and a click on
+  it opens the window. Private downloads are never named. Turn notifications off under Settings, General.
 - **History and statistics**: search everything that has finished, load it again, see totals per website, type and day, export
   as CSV or JSON.
 - **A compact list**, keyboard control throughout, and one view of the jobs in all your cloud accounts.
@@ -93,7 +95,7 @@ Get the installer from the [latest release](https://github.com/StrongeGurke/down
 questions and starts the app. From then on Downdraft keeps itself up to date. There is also a portable `.exe`, which only tells
 you about new versions.
 
-You need Windows 10 or 11. The builds are not code-signed, so SmartScreen may show a warning. You can compare the files with
+You need Windows 10 or 11. The builds are not code-signed (no free certificate has been granted to this project yet), so SmartScreen may show a warning. You can compare the files with
 `SHA256SUMS.txt`. More in [troubleshooting](docs/TROUBLESHOOTING.md) and about [code signing](docs/SIGNING.md).
 
 Then add the [browser extension](docs/EXTENSION.md).
@@ -127,6 +129,9 @@ No telemetry, no accounts, no servers of ours. [PRIVACY.md](PRIVACY.md) lists ev
 - Usenet downloads and videos from pages can only be played when they are finished, because their parts arrive in no useful order or in
   separate files.
 - Live recording does not handle streams with a separate audio track, and they cannot be played before they are finished.
+- A route bound to your VPN uses IPv4 only. Servers that have nothing but IPv6 cannot be reached over it; it never goes around
+  the VPN instead.
+- A click on a notification only works while Downdraft is running.
 - Not supported: DRM-protected media, FTP. Only Windows is tested.
 
 ## Development

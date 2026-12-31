@@ -24,7 +24,7 @@ pub async fn resolve(via: &Interface, host: &str) -> Result<Vec<Ipv4Addr>> {
     for server in own.chain([FALLBACK]).take(3) {
         match ask(via, server, host).await {
             Ok(list) if !list.is_empty() => return Ok(list),
-            Ok(_) => last = Some(Error::Network("the host name could not be resolved".into())),
+            Ok(_) => last = Some(Error::Network("no IPv4 address found, and the VPN route only uses IPv4".into())),
             Err(e) => last = Some(e),
         }
     }
@@ -132,5 +132,22 @@ mod tests {
             let _ = decode(&q, &good[..n]); // must not panic
         }
         assert!(encode([0, 0], "a..b").is_none() && encode([0, 0], &"a".repeat(64)).is_none());
+    }
+}
+
+#[cfg(test)]
+mod hostile {
+    use super::*;
+
+    #[test]
+    fn damaged_input_never_panics() {
+        let q = encode([7, 8], "www.example.org").unwrap();
+        let mut a = q.clone();
+        a[2] = 0x81;
+        a[7] = 1;
+        a.extend([0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 9, 0, 4, 1, 2, 3, 4]);
+        crate::mangle::mangle(&a, |x| {
+            let _ = decode(&q, x);
+        });
     }
 }
