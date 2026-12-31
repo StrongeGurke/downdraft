@@ -134,3 +134,20 @@ mod tests {
         assert!(encode([0, 0], "a..b").is_none() && encode([0, 0], &"a".repeat(64)).is_none());
     }
 }
+
+#[cfg(test)]
+mod hostile {
+    use super::*;
+
+    #[test]
+    fn damaged_input_never_panics() {
+        let q = encode([7, 8], "www.example.org").unwrap();
+        let mut a = q.clone();
+        a[2] = 0x81;
+        a[7] = 1;
+        a.extend([0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 9, 0, 4, 1, 2, 3, 4]);
+        crate::mangle::mangle(&a, |x| {
+            let _ = decode(&q, x);
+        });
+    }
+}

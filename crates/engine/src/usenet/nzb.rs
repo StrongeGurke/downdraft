@@ -182,3 +182,16 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod hostile {
+    use super::*;
+
+    #[test]
+    fn damaged_input_never_panics() {
+        let sample = br#"<?xml version="1.0"?><nzb><head><meta type="password">p</meta></head><file subject="&quot;a.rar&quot; (1/1)"><groups><group>a.b</group></groups><segments><segment bytes="1" number="1">a@b</segment></segments></file></nzb>"#;
+        crate::mangle::mangle(sample, |x| {
+            let _ = parse(x);
+        });
+    }
+}

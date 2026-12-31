@@ -5,19 +5,23 @@ on:
   push:
     tags: ["v*"]
 permissions:
-  contents: write
-  actions: read
+  contents: read
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # The CI may be waiting for the approval of a signature.
+    timeout-minutes: 150
+    permissions:
+      contents: write
+      actions: read
+      attestations: read
     outputs:
       sign: ${{ steps.extension.outputs.sign }}
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
       - name: Compare versions
         run: |
@@ -33,6 +37,8 @@ jobs:
           test -n "$run" || { echo "::error::There is no CI run on main for $GITHUB_SHA"; exit 1; }
           gh run watch "$run" --interval 10 --exit-status > /dev/null
           gh run download "$run" --name app --dir app
+      - name: Verify where the build comes from
+        run: for f in app/*.exe; do gh attestation verify "$f" --repo "$GITHUB_REPOSITORY"; done
       - run: npm ci
       - name: Sign for the updater
         run: npx tauri signer sign --app-version "${TAG#v}" app/setup.exe > /dev/null
@@ -46,6 +52,7 @@ jobs:
           mv app/setup.exe "out/Downdraft-$TAG-setup.exe"
           mv app/portable.exe "out/Downdraft-$TAG-portable.exe"
           cp THIRD-PARTY-NOTICES.md out/
+          cp app/sbom.cdx.json "out/Downdraft-$TAG-sbom.cdx.json"
           for b in firefox chrome; do (cd dist-extension/$b && zip -qr "../../out/downdraft-extension-$b.zip" .); done
           node scripts/latest.mjs app/setup.exe.sig "$TAG" > out/latest.json
           # Mozilla has already signed an extension that has not changed.
@@ -62,6 +69,10 @@ jobs:
   extension:
     needs: publish
     if: needs.publish.outputs.sign
+    permissions:
+      contents: write
     uses: ./.github/workflows/extension.yml
     with: { tag: "${{ github.ref_name }}" }
-    secrets: inherit
+    secrets:
+      AMO_ISSUER: ${{ secrets.AMO_ISSUER }}
+      AMO_SECRET: ${{ secrets.AMO_SECRET }}
