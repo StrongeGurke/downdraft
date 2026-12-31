@@ -479,6 +479,9 @@ fn general(app: &mut App, ui: &mut Ui) {
     language(app, ui);
     switch(app, ui, t("clipboard"), "", |s| &mut s.watch_clipboard);
     switch(app, ui, t("notifications"), "", |s| &mut s.notifications);
+    if app.settings.notifications {
+        switch(app, ui, t("notifyAdded"), "", |s| &mut s.notify_added);
+    }
     switch(app, ui, t("tray"), t("trayHint"), |s| &mut s.close_to_tray);
     switch(app, ui, t("autostart"), "", |s| &mut s.autostart);
     switch(app, ui, t("autoUpdate"), t("autoUpdateHint"), |s| &mut s.auto_update);

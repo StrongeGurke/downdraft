@@ -90,7 +90,7 @@ componentBody	It is downloaded from its publisher and checked against a fixed ch
 componentBy	From {0}, {1}, {2}	Von {0}, {1}, {2}
 componentTitle	One more program is needed	Es wird noch ein Programm gebraucht
 confirmBrowser	Ask before starting downloads from the browser	Vor Downloads aus dem Browser nachfragen
-confirmBrowserHint	Otherwise downloads start at once.	Sonst starten Downloads sofort.
+confirmBrowserHint	Downloads wait until you have agreed. Otherwise they start at once in the background.	Downloads warten auf deine Zustimmung. Sonst starten sie sofort im Hintergrund.
 connecting	Connecting	Verbinde
 connections	Connections	Verbindungen
 connectionsNow	Connections and their ranges	Verbindungen und ihre Bereiche
@@ -277,11 +277,16 @@ noPeers	Nobody is connected right now. It is a lonely draft.	Gerade ist niemand 
 noResume	The server does not support resuming.	Der Server unterstützt kein Fortsetzen.
 noTelemetry	Downdraft collects no usage data. Passwords and keys are encrypted with your Windows account.	Downdraft sammelt keine Nutzungsdaten. Passwörter und Schlüssel sind mit deinem Windows-Konto verschlüsselt.
 notifications	Notify when a download ends	Benachrichtigen, wenn ein Download endet
+notifyAdded	Also when a download starts in the background	Auch wenn ein Download im Hintergrund startet
 now	Do it now	Sofort ausführen
 nowhere	Nowhere	Nirgendwohin
 nResults	{0} results	{0} Treffer
 nSeeding	{0} shared	{0} werden geteilt
+nStarted	Download started	Download gestartet
+nStartedMany	{0} downloads started	{0} Downloads gestartet
 nVideos	{0} videos	{0} Videos
+nWaiting	A download is waiting for your OK	Ein Download wartet auf dein OK
+nWaitingMany	{0} downloads are waiting for your OK	{0} Downloads warten auf dein OK
 offline	offline	offline
 onlyCloud	Only to {0}	Nur zu {0}
 open	Open file	Datei öffnen

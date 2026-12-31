@@ -357,7 +357,10 @@ impl App {
                 }
                 Line::Engine(e) => self.event(*e),
                 Line::Resync => self.reload(),
-                Line::Offer(list) => self.open(Dialog::Add(Box::new(add::State::new(self, list)))),
+                Line::Offer(list) => match &mut self.dialog {
+                    Some(Dialog::Add(open)) => open.extend(list),
+                    _ => self.open(Dialog::Add(Box::new(add::State::new(self, list)))),
+                },
                 Line::Clipboard(urls) if self.dialog.is_none() => {
                     let text = match urls.as_slice() {
                         [one] => tf("tClipboard", &[text::last(one)]),
@@ -366,7 +369,7 @@ impl App {
                     self.notify(text, Tone::Info, Some(Remedy::Links(urls)));
                 }
                 Line::Clipboard(_) => {}
-                Line::Added => self.notify(tf("tStarted", &[""]).trim_end_matches([' ', ':']).to_owned(), Tone::Good, None),
+                Line::Added(text) => self.notify(text, Tone::Good, None),
                 Line::Update(u) => {
                     if u.ready && !self.update.ready {
                         let text = tf("updateReady", &[u.version.as_deref().unwrap_or("")]);
@@ -806,9 +809,9 @@ mod tests {
         }
         assert_eq!(inbox.0.lock().unwrap().len(), 2);
         // The order of everything else stays as it is.
-        inbox.push(Line::Added);
+        inbox.push(Line::Added(String::new()));
         inbox.push(progress());
         assert_eq!(inbox.0.lock().unwrap().len(), 4);
-        assert!(matches!(inbox.0.lock().unwrap()[2], Line::Added));
+        assert!(matches!(inbox.0.lock().unwrap()[2], Line::Added(_)));
     }
 }

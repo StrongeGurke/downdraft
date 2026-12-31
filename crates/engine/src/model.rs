@@ -969,6 +969,8 @@ pub struct Settings {
     pub consent: Consent,
     pub watch_clipboard: bool,
     pub notifications: bool,
+    /// Also notify when a download from outside starts.
+    pub notify_added: bool,
     pub close_to_tray: bool,
     pub autostart: bool,
     pub auto_update: bool,
@@ -987,7 +989,7 @@ pub struct Settings {
 }
 
 pub const MAX_CONNECTIONS: u32 = 32;
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 /// What a common browser sends. A name of our own would make every download
 /// recognizable.
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0";
@@ -1065,6 +1067,7 @@ impl Default for Settings {
             consent: Consent::default(),
             watch_clipboard: false,
             notifications: true,
+            notify_added: true,
             close_to_tray: true,
             autostart: false,
             auto_update: true,
@@ -1074,7 +1077,7 @@ impl Default for Settings {
             effects: "full".into(),
             language: "en".into(),
             browser_integration: true,
-            confirm_browser: true,
+            confirm_browser: false,
             welcomed: false,
         }
     }
@@ -1092,6 +1095,10 @@ pub fn migrate(v: &mut serde_json::Value) {
     // Who has chosen a number of connections keeps exactly that.
     if version < 4 && s.get("connections").and_then(Value::as_u64).is_some_and(|n| n != 8) {
         s.insert("autoConnections".into(), json!(false));
+    }
+    // Asking was the default and opened the window for every download.
+    if version < 5 && s.get("confirmBrowser") == Some(&json!(true)) {
+        s.remove("confirmBrowser");
     }
     s.insert("version".into(), json!(VERSION));
     if version >= 2 {

@@ -114,6 +114,22 @@ impl State {
         }
     }
 
+    /// More downloads from outside while the dialog is open.
+    pub fn extend(&mut self, given: Vec<NewDownload>) {
+        for d in given {
+            if d.source.is_some() {
+                self.sources.push(d);
+            } else {
+                if !self.text.is_empty() {
+                    self.text.push('\n');
+                }
+                self.text.push_str(&d.url);
+                self.given.push(d);
+            }
+        }
+        self.look_again();
+    }
+
     pub fn look_again(&mut self) {
         self.due = Some(Instant::now());
     }
