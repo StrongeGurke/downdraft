@@ -2,6 +2,20 @@
 
 Release notes of each version are in [docs/releases](docs/releases).
 
+## 0.7.1
+
+### Fixed
+
+- Small text is sharp: Segoe UI is now fitted to whole pixels horizontally too and spaced by its fitted widths.
+  This needs a small patch to `epaint` (`vendor/epaint`, marked "Downdraft patch").
+
+## 0.7.0
+
+### Fixed
+
+- Text is sharper at small sizes: Segoe UI and the bundled serif faces now use horizontal and vertical grid-fitting,
+  while retaining anti-aliasing. Fractional glyph variants remain disabled.
+
 ## 0.6.0
 
 ### Changed

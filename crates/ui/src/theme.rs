@@ -1,7 +1,12 @@
 //! Colours, fonts and the look of standard elements.
 
 use eframe::egui::{
-    self, epaint::Shadow, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle,
+    self,
+    epaint::{
+        text::{HintingTarget, SmoothHinting},
+        Shadow,
+    },
+    Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, FontTweak, Stroke, TextStyle,
 };
 use std::sync::Arc;
 
@@ -116,8 +121,9 @@ impl Theme {
 
     pub fn apply(&self, ctx: &egui::Context) {
         let mut v = if self.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
-        // Every glyph starts on a whole pixel. Placing them in between spreads
-        // their stems over two columns and looks blurry, above all at 100 %.
+        // Avoid fractional glyph variants, which soften small text on low-DPI
+        // displays. The font faces below also use horizontal grid-fitting.
+        v.text_options.font_hinting = true;
         v.text_options.subpixel_binning = false;
         v.override_text_color = Some(self.text);
         v.weak_text_color = Some(self.dim);
@@ -193,9 +199,19 @@ pub fn regular(size: f32) -> FontId {
 
 /// A face that comes with Windows. It is hinted for low resolutions, and
 /// nothing of it is shipped with the app.
+///
+/// Only `Mono` fits its outlines horizontally too; the smooth targets leave
+/// the stems grey. The patched epaint also spaces it by the hinted widths.
+fn crisp(data: FontData, hinting_target: HintingTarget) -> FontData {
+    data.tweak(FontTweak { hinting: Some(true), hinting_target, subpixel_binning: Some(false), ..Default::default() })
+}
+
 fn system_font(file: &str) -> Option<FontData> {
     let windows = std::env::var_os("WINDIR")?;
-    std::fs::read(std::path::Path::new(&windows).join("Fonts").join(file)).ok().map(FontData::from_owned)
+    std::fs::read(std::path::Path::new(&windows).join("Fonts").join(file))
+        .ok()
+        .map(FontData::from_owned)
+        .map(|d| crisp(d, HintingTarget::Mono))
 }
 
 pub fn fonts(ctx: &egui::Context, serif: bool) {
@@ -203,7 +219,10 @@ pub fn fonts(ctx: &egui::Context, serif: bool) {
     let serif_regular = FontData::from_static(include_bytes!("../assets/SourceSerif4-Regular.ttf"));
     let serif_bold = FontData::from_static(include_bytes!("../assets/SourceSerif4-Semibold.ttf"));
     for (name, data) in [("serif", serif_regular), ("serif-bold", serif_bold)] {
-        f.font_data.insert(name.into(), Arc::new(data));
+        // The serif is not made for full hinting and would space unevenly.
+        let smooth =
+            HintingTarget::Smooth(SmoothHinting { light: false, symmetric_rendering: false, preserve_linear_metrics: false });
+        f.font_data.insert(name.into(), Arc::new(crisp(data, smooth)));
     }
     // The serif faces stay behind the system ones, for Windows without them.
     let mut family = |name: FontFamily, system: &str, fallback: &str| {
@@ -224,6 +243,14 @@ pub fn fonts(ctx: &egui::Context, serif: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_fonts_use_crisp_antialiased_hinting() {
+        let tweak = crisp(FontData::from_static(b"font fixture"), HintingTarget::Mono).tweak;
+        assert_eq!(tweak.hinting, Some(true));
+        assert_eq!(tweak.hinting_target, HintingTarget::Mono);
+        assert_eq!(tweak.subpixel_binning, Some(false));
+    }
 
     #[test]
     fn converts_colours_like_a_browser() {
