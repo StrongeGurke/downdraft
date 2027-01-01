@@ -2,6 +2,13 @@
 
 Release notes of each version are in [docs/releases](docs/releases).
 
+## Unreleased
+
+### Fixed
+
+- Small text is sharp: Segoe UI is now fitted to whole pixels horizontally too and spaced by its fitted widths.
+  This needs a small patch to `epaint` (`vendor/epaint`, marked "Downdraft patch").
+
 ## 0.7.0
 
 ### Fixed

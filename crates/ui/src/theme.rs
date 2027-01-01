@@ -199,22 +199,19 @@ pub fn regular(size: f32) -> FontId {
 
 /// A face that comes with Windows. It is hinted for low resolutions, and
 /// nothing of it is shipped with the app.
-fn crisp(data: FontData) -> FontData {
-    data.tweak(FontTweak {
-        hinting: Some(true),
-        hinting_target: HintingTarget::Smooth(SmoothHinting {
-            light: false,
-            symmetric_rendering: false,
-            preserve_linear_metrics: false,
-        }),
-        subpixel_binning: Some(false),
-        ..Default::default()
-    })
+///
+/// Only `Mono` fits its outlines horizontally too; the smooth targets leave
+/// the stems grey. The patched epaint also spaces it by the hinted widths.
+fn crisp(data: FontData, hinting_target: HintingTarget) -> FontData {
+    data.tweak(FontTweak { hinting: Some(true), hinting_target, subpixel_binning: Some(false), ..Default::default() })
 }
 
 fn system_font(file: &str) -> Option<FontData> {
     let windows = std::env::var_os("WINDIR")?;
-    std::fs::read(std::path::Path::new(&windows).join("Fonts").join(file)).ok().map(FontData::from_owned).map(crisp)
+    std::fs::read(std::path::Path::new(&windows).join("Fonts").join(file))
+        .ok()
+        .map(FontData::from_owned)
+        .map(|d| crisp(d, HintingTarget::Mono))
 }
 
 pub fn fonts(ctx: &egui::Context, serif: bool) {
@@ -222,7 +219,10 @@ pub fn fonts(ctx: &egui::Context, serif: bool) {
     let serif_regular = FontData::from_static(include_bytes!("../assets/SourceSerif4-Regular.ttf"));
     let serif_bold = FontData::from_static(include_bytes!("../assets/SourceSerif4-Semibold.ttf"));
     for (name, data) in [("serif", serif_regular), ("serif-bold", serif_bold)] {
-        f.font_data.insert(name.into(), Arc::new(crisp(data)));
+        // The serif is not made for full hinting and would space unevenly.
+        let smooth =
+            HintingTarget::Smooth(SmoothHinting { light: false, symmetric_rendering: false, preserve_linear_metrics: false });
+        f.font_data.insert(name.into(), Arc::new(crisp(data, smooth)));
     }
     // The serif faces stay behind the system ones, for Windows without them.
     let mut family = |name: FontFamily, system: &str, fallback: &str| {
@@ -246,12 +246,9 @@ mod tests {
 
     #[test]
     fn app_fonts_use_crisp_antialiased_hinting() {
-        let tweak = crisp(FontData::from_static(b"font fixture")).tweak;
+        let tweak = crisp(FontData::from_static(b"font fixture"), HintingTarget::Mono).tweak;
         assert_eq!(tweak.hinting, Some(true));
-        assert_eq!(
-            tweak.hinting_target,
-            HintingTarget::Smooth(SmoothHinting { light: false, symmetric_rendering: false, preserve_linear_metrics: false })
-        );
+        assert_eq!(tweak.hinting_target, HintingTarget::Mono);
         assert_eq!(tweak.subpixel_binning, Some(false));
     }
 
