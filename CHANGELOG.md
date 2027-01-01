@@ -2,6 +2,13 @@
 
 Release notes of each version are in [docs/releases](docs/releases).
 
+## 0.7.0
+
+### Fixed
+
+- Text is sharper at small sizes: Segoe UI and the bundled serif faces now use horizontal and vertical grid-fitting,
+  while retaining anti-aliasing. Fractional glyph variants remain disabled.
+
 ## 0.6.0
 
 ### Changed
